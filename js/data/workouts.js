@@ -1,0 +1,36 @@
+// Built-in workout ideas. met = metabolic equivalent used to estimate calories burned.
+export const WORKOUTS = [
+  { id: "w1", name: "Easy Walk", emoji: "🚶", type: "walking", level: "beginner", min: 20, met: 3.5,
+    steps: ["Walk at a comfy pace where you can still chat.", "Swing your arms, breathe deep.", "Bonus: walk after a meal to help balance blood sugar."] },
+  { id: "w2", name: "Brisk Walk Intervals", emoji: "🌳", type: "walking", level: "intermediate", min: 30, met: 4.5,
+    steps: ["5 min easy warm-up.", "Repeat 5×: 2 min fast walk, 2 min easy.", "5 min easy cool-down."] },
+  { id: "w3", name: "Beginner Home Strength", emoji: "🏠", type: "strength", level: "beginner", min: 20, met: 3.8,
+    steps: ["3 rounds, rest 60 s between rounds:", "10 squats (sit back to a chair)", "8 wall or knee push-ups", "10 glute bridges", "20 s plank", "10 step-back lunges each side"] },
+  { id: "w4", name: "Full-Body Dumbbell", emoji: "🏋️", type: "strength", level: "intermediate", min: 35, met: 5,
+    steps: ["Warm up 5 min.", "3×10 goblet squats", "3×10 dumbbell rows each arm", "3×10 shoulder press", "3×12 Romanian deadlifts", "3×30 s plank"] },
+  { id: "w5", name: "Morning Stretch Flow", emoji: "🧘", type: "yoga", level: "beginner", min: 10, met: 2.5,
+    steps: ["Cat–cow ×8", "Downward dog 30 s", "Low lunge 30 s each side", "Seated forward fold 30 s", "Child's pose 1 min, slow breathing"] },
+  { id: "w6", name: "Calm Yoga", emoji: "🌙", type: "yoga", level: "beginner", min: 25, met: 2.8,
+    steps: ["Sun salutation A ×3", "Warrior II & triangle each side", "Bridge pose ×3", "Reclined twist", "5 min relaxation"] },
+  { id: "w7", name: "Dance Party", emoji: "💃", type: "dance", level: "beginner", min: 20, met: 5,
+    steps: ["Put on 5 favourite songs.", "Dance like nobody's watching!", "Keep moving between songs."] },
+  { id: "w8", name: "Bike Ride", emoji: "🚲", type: "cycling", level: "intermediate", min: 30, met: 6.8,
+    steps: ["Ride at a steady, moderate pace.", "Include a few hills or faster stretches.", "Wear a helmet!"] },
+  { id: "w9", name: "Couch-to-Jog Starter", emoji: "🏃", type: "running", level: "beginner", min: 25, met: 6,
+    steps: ["5 min brisk walk.", "Repeat 6×: 1 min jog, 2 min walk.", "Cool down with walking and stretches."] },
+  { id: "w10", name: "Steady Run", emoji: "🏃‍♀️", type: "running", level: "advanced", min: 35, met: 9.8,
+    steps: ["Warm up 5 min.", "25 min at a pace you could hold a short conversation.", "5 min cool down + stretch."] },
+  { id: "w11", name: "Swim Laps", emoji: "🏊", type: "swimming", level: "intermediate", min: 30, met: 7,
+    steps: ["Warm up 4 easy lengths.", "Swim 10×2 lengths with 30 s rest.", "Easy 4 lengths to finish."] },
+  { id: "w12", name: "HIIT Blast", emoji: "🔥", type: "hiit", level: "advanced", min: 20, met: 8,
+    steps: ["4 rounds of 40 s work / 20 s rest:", "Jump squats", "Mountain climbers", "Burpees", "High knees", "Rest 1 min between rounds"] },
+  { id: "w13", name: "Pick-up Sports", emoji: "⚽", type: "sports", level: "intermediate", min: 45, met: 7,
+    steps: ["Soccer, basketball, tennis — anything with friends counts!", "Stay hydrated."] },
+  { id: "w14", name: "Desk-Break Moves", emoji: "🪑", type: "walking", level: "beginner", min: 5, met: 3,
+    steps: ["Stand and reach up ×5", "10 calf raises", "10 chair squats", "Neck & shoulder rolls", "Walk to refill your water"] },
+];
+
+export const EXERCISE_TYPES = [
+  ["walking", "🚶 Walking"], ["running", "🏃 Running"], ["strength", "🏋️ Strength"], ["yoga", "🧘 Yoga / stretching"],
+  ["dance", "💃 Dancing"], ["cycling", "🚲 Cycling"], ["swimming", "🏊 Swimming"], ["hiit", "🔥 HIIT"], ["sports", "⚽ Team sports"],
+];

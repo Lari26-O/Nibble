@@ -1,0 +1,1119 @@
+import * as store from "./store.js";
+import { QUIZ, visibleQuestions, optLabel } from "./quiz.js";
+import { FOODS } from "./data/foods.js";
+import { RECIPES } from "./data/recipes.js";
+import { WORKOUTS, EXERCISE_TYPES } from "./data/workouts.js";
+import {
+  NUTRIENTS, DAYS, DAY_NAMES, computeTargets, defaultTracked, verdict, healthScore, dayTotals, scaled, isTreat, fmt,
+  generateSchedule, weeklyPlan, kcalBurned, profileSummary, uid,
+} from "./health.js";
+import * as ai from "./ai.js";
+import { searchOFF, barcodeOFF } from "./off.js";
+import { $, $$, esc, toast, modal, confirmBox, ring, mascot, md, resizeImage } from "./ui.js";
+
+const app = $("#app");
+let D = null; // decrypted user data
+let viewDate = null; // date key shown on Today (null = today)
+const ui = { foodTab: "search", foodCat: "all", foodQuery: "", recipeMeal: "all", fitsMe: true, planTab: "schedule", planDay: null, scanState: null, chatBusy: false };
+
+// ---------- helpers
+const pad = (n) => String(n).padStart(2, "0");
+const dateKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const todayKey = () => dateKey(new Date());
+const keyToDate = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+const dayId = (d = new Date()) => DAYS[(d.getDay() + 6) % 7];
+const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
+const toMin = (t) => { const [h, m] = (t || "0:0").split(":").map(Number); return h * 60 + m; };
+const getLog = (k = todayKey()) => (D.logs[k] ||= { entries: [], water: 0, exercise: [] });
+const P = () => D.profile;
+const tracked = () => D.tracked.filter((k) => !(D.settings.gentle && k === "kcal"));
+const imperial = () => D.settings.units === "imperial";
+const showWeight = (kg) => (imperial() ? `${Math.round(kg * 2.20462)} lb` : `${Math.round(kg * 10) / 10} kg`);
+const save = () => store.save();
+const mealNow = () => { const m = nowMin(); return m < 630 ? "breakfast" : m < 900 ? "lunch" : m < 1050 ? "snack" : m < 1260 ? "dinner" : "snack"; };
+const MEALS = [["breakfast", "🌅 Breakfast"], ["lunch", "☀️ Lunch"], ["dinner", "🌙 Dinner"], ["snack", "🍪 Snacks"]];
+const allFoods = () => [...(D.customFoods || []), ...FOODS];
+const timeGreeting = () => { const h = new Date().getHours(); return h < 5 ? "Hi night owl" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
+const unitOf = (k) => NUTRIENTS[k]?.unit || "";
+const nTag = (k, v) => (k === "kcal" ? `${fmt(v || 0)} kcal` : `${fmt(v || 0)}${unitOf(k)} ${NUTRIENTS[k].short.toLowerCase()}`);
+
+// ---------- theme
+function applyTheme(t = localStorage.getItem("nibble.theme") || "auto") {
+  localStorage.setItem("nibble.theme", t);
+  const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
+  $$('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", dark ? "#16141d" : "#fff7f2"));
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme());
+const isDark = () => document.documentElement.getAttribute("data-theme") === "dark";
+function toggleTheme() {
+  const t = isDark() ? "light" : "dark";
+  applyTheme(t);
+  if (D) { D.settings.theme = t; save(); }
+  route();
+}
+
+// ---------- boot
+async function boot() {
+  ai.captureKeyFromUrl();
+  applyTheme();
+  D = await store.resume();
+  window.addEventListener("hashchange", route);
+  if (D) afterLogin(); else renderAuth("login");
+  if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+}
+
+function afterLogin() {
+  applyTheme(D.settings.theme);
+  applyPendingKey();
+  if (!D.onboarded) return renderQuizIntro();
+  if (!location.hash || location.hash === "#") location.hash = "#/today";
+  route();
+}
+
+function applyPendingKey() {
+  const pending = sessionStorage.getItem(ai.PENDING_KEY);
+  if (!pending || !D) return;
+  D.settings.ai.key = pending; sessionStorage.removeItem(ai.PENDING_KEY); save();
+  setTimeout(() => toast("✨ AI helper connected!"), 300);
+}
+
+// ---------- auth screens
+function renderAuth(mode) {
+  document.body.classList.remove("has-nav");
+  const signup = mode === "signup";
+  app.innerHTML = `
+  <div class="auth fade-in">
+    <div class="logo">${mascot("happy", "mascot-bob")}<h1 class="brand">Nibble</h1><p class="muted">Your gentle buddy for eating better &amp; feeling great</p></div>
+    <div class="card">
+      <div class="tabs"><button class="${signup ? "" : "on"}" data-mode="login">Log in</button><button class="${signup ? "on" : ""}" data-mode="signup">Create account</button></div>
+      <form id="authForm" autocomplete="on">
+        ${signup ? `<label class="field"><span>Name</span><input class="input" name="name" required autocomplete="given-name" placeholder="Your name"></label>` : ""}
+        <label class="field"><span>Email</span><input class="input" name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+        <label class="field"><span>Password</span><input class="input" name="password" type="password" required minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="At least 8 characters"></label>
+        ${signup ? `<label class="field"><span>Confirm password</span><input class="input" name="password2" type="password" required minlength="8" autocomplete="new-password"></label>` : ""}
+        <label class="check" style="margin:4px 0 14px"><input type="checkbox" name="remember" checked> Keep me signed in on this device</label>
+        <p class="muted" id="authErr" style="color:var(--bad);min-height:1em"></p>
+        <button class="btn block lg" type="submit">${signup ? "Create my account ✨" : "Log in"}</button>
+      </form>
+    </div>
+    <p class="muted center" style="font-size:.85rem">🔒 Your password is never stored, and everything you log is encrypted on your device with a key only your password can unlock.</p>
+    <p class="center"><button class="btn plain small" id="restoreBtn">Restore from a backup file</button></p>
+  </div>`;
+  $$("[data-mode]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.mode)));
+  $("#restoreBtn").onclick = restoreBackup;
+  $("#authForm").onsubmit = async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target), err = $("#authErr"), btn = e.target.querySelector("button[type=submit]");
+    err.textContent = "";
+    if (signup && f.get("password") !== f.get("password2")) { err.textContent = "Passwords don't match."; return; }
+    btn.disabled = true; btn.textContent = "One sec…";
+    try {
+      if (signup) {
+        await store.signUp(f.get("name"), f.get("email"), f.get("password"));
+        D = await store.logIn(f.get("email"), f.get("password"), !!f.get("remember"));
+      } else {
+        D = await store.logIn(f.get("email"), f.get("password"), !!f.get("remember"));
+      }
+      afterLogin();
+    } catch (ex) {
+      err.textContent = ex.message; btn.disabled = false; btn.textContent = signup ? "Create my account ✨" : "Log in";
+    }
+  };
+}
+
+function restoreBackup() {
+  const inp = document.createElement("input");
+  inp.type = "file"; inp.accept = ".json,application/json";
+  inp.onchange = async () => {
+    try {
+      const email = store.importBackup(await inp.files[0].text());
+      toast(`Restored! Log in as ${email}`);
+    } catch (e) { toast(e.message); }
+  };
+  inp.click();
+}
+
+// ---------- quiz
+let quiz = null;
+function renderQuizIntro(edit = false) {
+  document.body.classList.remove("has-nav");
+  const n = QUIZ.length;
+  app.innerHTML = `
+  <div class="auth fade-in">
+    <div class="logo">${mascot("wow", "mascot-bob")}</div>
+    <div class="card center">
+      <h1>${edit ? "Update your answers" : `Hi ${esc(D.name)}! I'm Nib 🍑`}</h1>
+      <p>${edit ? "Change anything you like — your plan will update." : "Before we start, I'd love to get to know you so everything in Nibble fits <b>you</b>: what you want to control, your health, the food you love, your day and how you like to move."}</p>
+      <p class="muted">About ${n} quick questions · ~5 minutes · you can skip optional ones</p>
+      <button class="btn block lg" id="startQuiz">${edit ? "Let's go" : "Start the quiz 💫"}</button>
+      ${edit ? `<button class="btn plain block" id="cancelQuiz" style="margin-top:6px">Cancel</button>` : ""}
+    </div>
+    <p class="muted center" style="font-size:.85rem">Nibble gives friendly guidance, not medical advice. Always follow your doctor's plan.</p>
+  </div>`;
+  $("#startQuiz").onclick = () => {
+    quiz = { i: 0, a: { units: "metric", nickname: D.name, ...structuredClone(D.profile || {}) }, edit };
+    renderQuestion();
+  };
+  if (edit) $("#cancelQuiz").onclick = () => route();
+}
+
+function renderQuestion() {
+  const qs = visibleQuestions(quiz.a);
+  if (quiz.i >= qs.length) return finishQuiz();
+  const q = qs[quiz.i], a = quiz.a, v = a[q.id];
+  const pct = Math.round((quiz.i / qs.length) * 100);
+  let body = "";
+  if (q.type === "text") body = `<input class="input" id="qIn" value="${esc(v || "")}" placeholder="${esc(q.placeholder || "")}" autofocus>`;
+  if (q.type === "textarea") body = `<textarea class="input" id="qIn" placeholder="${esc(q.placeholder || "")}">${esc(v || "")}</textarea>`;
+  if (q.type === "number") body = `<div class="row"><input class="input" id="qIn" type="number" inputmode="decimal" min="${q.min ?? ""}" max="${q.max ?? ""}" value="${esc(v ?? "")}" style="max-width:160px"><span class="muted">${esc(q.unit || "")}</span></div>`;
+  if (q.type === "time") body = `<input class="input" id="qIn" type="time" value="${esc(v || q.def || "")}" style="max-width:180px">`;
+  if (q.type === "height") {
+    if (a.units === "imperial") {
+      const totalIn = v ? v / 2.54 : 66;
+      body = `<div class="row"><input class="input" id="qFt" type="number" inputmode="numeric" value="${Math.floor(totalIn / 12)}" style="max-width:100px"><span>ft</span><input class="input" id="qInch" type="number" inputmode="numeric" value="${Math.round(totalIn % 12)}" style="max-width:100px"><span>in</span></div>`;
+    } else body = `<div class="row"><input class="input" id="qIn" type="number" inputmode="numeric" value="${esc(v ?? "")}" placeholder="165" style="max-width:160px"><span class="muted">cm</span></div>`;
+  }
+  if (q.type === "weight") {
+    const shown = v ? (a.units === "imperial" ? Math.round(v * 2.20462) : v) : "";
+    body = `<div class="row"><input class="input" id="qIn" type="number" inputmode="decimal" value="${shown}" placeholder="${a.units === "imperial" ? "150" : "65"}" style="max-width:160px"><span class="muted">${a.units === "imperial" ? "lb" : "kg"}</span></div>`;
+  }
+  if (q.type === "single") body = `<div class="opts">${q.options.map(([val, lbl]) => `<button class="opt ${v === val ? "on" : ""}" data-val="${esc(val)}">${esc(lbl)}<span class="tick">✓</span></button>`).join("")}</div>`;
+  if (q.type === "multi") body = `<div class="chips">${q.options.map(([val, lbl]) => `<button class="chip ${(v || []).includes(val) ? "on" : ""}" data-val="${esc(val)}">${esc(lbl)}</button>`).join("")}</div>`;
+  if (q.type === "scale") body = `<div class="scale">${[1, 2, 3, 4, 5].map((n) => `<button class="${v == n ? "on" : ""}" data-val="${n}">${n}</button>`).join("")}</div><div class="row" style="justify-content:space-between;margin-top:6px"><small>${q.labels[0]}</small><small>${q.labels[1]}</small></div>`;
+
+  const auto = q.type === "single" || q.type === "scale";
+  app.innerHTML = `
+  <div class="quiz-top"><button class="icon-btn" id="qBack" aria-label="Back">←</button><div class="bar"><i style="width:${pct}%;background:var(--primary)"></i></div><small><b>${quiz.i + 1}</b>/${qs.length}</small></div>
+  <div class="slide-in" style="min-height:58vh">
+    <div class="quiz-sec">${esc(q.section)}</div>
+    <h2 class="quiz-q">${esc(q.q)}</h2>
+    ${q.hint ? `<p class="muted">${esc(q.hint)}</p>` : ""}
+    <div style="margin-top:16px">${body}</div>
+    <p id="qErr" style="color:var(--bad);font-weight:700;min-height:1em;margin-top:10px"></p>
+  </div>
+  <div class="quiz-foot">
+    ${q.optional ? `<button class="btn ghost" id="qSkip">Skip</button>` : ""}
+    <button class="btn block lg" id="qNext">${auto && v == null ? "Choose one ↑" : "Next →"}</button>
+  </div>`;
+
+  $("#qBack").onclick = () => { if (quiz.i === 0) renderQuizIntro(quiz.edit); else { quiz.i--; renderQuestion(); } };
+  $("#qSkip")?.addEventListener("click", () => { delete a[q.id]; quiz.i++; renderQuestion(); });
+  $$(".opt, .scale button").forEach((b) => (b.onclick = () => {
+    a[q.id] = q.type === "scale" ? +b.dataset.val : b.dataset.val;
+    $$(".opt, .scale button").forEach((x) => x.classList.toggle("on", x === b));
+    setTimeout(() => { quiz.i++; renderQuestion(); }, 180);
+  }));
+  $$(".chip").forEach((b) => (b.onclick = () => {
+    let cur = new Set(a[q.id] || []);
+    const val = b.dataset.val;
+    if (cur.has(val)) cur.delete(val); else {
+      if (q.none && val === q.none) cur = new Set();
+      if (q.none && val !== q.none) cur.delete(q.none);
+      if (val === "none" && q.id !== "conditions" && q.id !== "allergies") cur = new Set();
+      else if (val !== "none") cur.delete("none");
+      cur.add(val);
+    }
+    a[q.id] = [...cur];
+    $$(".chip").forEach((x) => x.classList.toggle("on", cur.has(x.dataset.val)));
+  }));
+  const inp = $("#qIn");
+  inp?.addEventListener("keydown", (e) => { if (e.key === "Enter" && q.type !== "textarea") $("#qNext").click(); });
+  setTimeout(() => inp?.focus(), 50);
+
+  $("#qNext").onclick = () => {
+    const err = $("#qErr");
+    if (q.type === "height" && a.units === "imperial") {
+      const cm = Math.round(((+$("#qFt").value || 0) * 12 + (+$("#qInch").value || 0)) * 2.54);
+      if (cm < 90 || cm > 250) return (err.textContent = "Hmm, that height looks off.");
+      a.height = cm;
+    } else if (inp) {
+      let val = inp.value.trim();
+      if (!val && !q.optional) return (err.textContent = "Please answer this one 💛");
+      if (q.type === "number" || q.type === "height" || q.type === "weight") {
+        if (val) {
+          let num = +val;
+          if (q.type === "weight" && a.units === "imperial") num = Math.round((num / 2.20462) * 10) / 10;
+          if (q.type === "height" && (num < 90 || num > 250)) return (err.textContent = "Please enter your height in cm.");
+          if (q.type === "weight" && (num < 20 || num > 350)) return (err.textContent = "Hmm, that weight looks off.");
+          if (q.min != null && num < q.min) return (err.textContent = `Must be at least ${q.min}.`);
+          if (q.max != null && num > q.max) return (err.textContent = `Must be at most ${q.max}.`);
+          a[q.id] = num;
+        } else delete a[q.id];
+      } else if (val) a[q.id] = val; else delete a[q.id];
+    } else if (q.type === "multi") {
+      if (!(a[q.id] || []).length && !q.optional) return (err.textContent = "Pick at least one 💛");
+    } else if (a[q.id] == null && !q.optional) return (err.textContent = "Pick one to continue 💛");
+    quiz.i++;
+    renderQuestion();
+  };
+}
+
+function finishQuiz() {
+  const p = quiz.a;
+  const wasEdit = quiz.edit;
+  D.profile = p;
+  D.name = p.nickname || D.name;
+  D.settings.units = p.units || "metric";
+  D.settings.gentle = p.edHistory === "yes";
+  D.targets = computeTargets(p);
+  D.tracked = defaultTracked(p);
+  D.schedule = generateSchedule(p);
+  if (p.weight && !D.weights.length) D.weights.push({ date: todayKey(), kg: p.weight });
+  D.onboarded = true;
+  store.flush();
+  quiz = null;
+  const t = D.targets;
+  app.innerHTML = `
+  <div class="auth fade-in">
+    <div class="logo">${mascot("happy", "mascot-bob")}</div>
+    <div class="card">
+      <h1 class="center">Your plan is ready! 🎉</h1>
+      <p class="center muted">Here's what I'll help you keep an eye on each day:</p>
+      <ul class="list">
+        ${tracked().map((k) => `<li class="item"><div class="em">${NUTRIENTS[k].emoji}</div><div class="body"><b>${NUTRIENTS[k].label}</b><small>${k === "treats" ? `${t.treats} treat${t.treats > 1 ? "s" : ""} a day` : `Up to ${fmt(t[k])} ${unitOf(k)} a day`}</small></div></li>`).join("")}
+        <li class="item"><div class="em">💪</div><div class="body"><b>Protein</b><small>Aim for ${t.protein} g</small></div></li>
+        <li class="item"><div class="em">🌾</div><div class="body"><b>Fiber</b><small>Aim for ${t.fiber} g</small></div></li>
+        <li class="item"><div class="em">💧</div><div class="body"><b>Water</b><small>${t.water} glasses</small></div></li>
+      </ul>
+      <p class="muted" style="font-size:.85rem;margin-top:10px">I also built your daily schedule and a weekly movement plan. You can change any of this in <b>Me</b>.</p>
+      <button class="btn block lg" id="goToday">${wasEdit ? "Back to Nibble" : "Let's start! 🍑"}</button>
+    </div>
+  </div>`;
+  $("#goToday").onclick = () => { location.hash = "#/today"; route(); };
+}
+
+// ---------- layout
+const NAV = [["today", "🏡", "Today"], ["food", "🥗", "Food"], ["scan", "📷", "Scan"], ["plan", "🗓️", "Plan"], ["coach", "💬", "Coach"]];
+function shell(title, sub, content, actions = "") {
+  const r = currentRoute();
+  document.body.classList.add("has-nav");
+  app.innerHTML = `
+  <header class="topbar">
+    <div class="title"><h1>${title}</h1>${sub ? `<small>${sub}</small>` : ""}</div>
+    ${actions}
+    <button class="icon-btn" data-act="theme" aria-label="Switch day/night">${isDark() ? "☀️" : "🌙"}</button>
+    <a class="icon-btn" href="#/me" aria-label="Me & settings" style="text-decoration:none">${esc((D.name || "?")[0].toUpperCase())}</a>
+  </header>
+  <main class="fade-in">${content}</main>
+  <nav class="nav">${NAV.map(([id, i, l]) => id === "scan"
+    ? `<a href="#/scan" class="scan ${r === id ? "on" : ""}" aria-label="Scan food"><span class="bubble">${i}</span></a>`
+    : `<a href="#/${id}" class="${r === id ? "on" : ""}"><span class="i">${i}</span>${l}</a>`).join("")}</nav>`;
+}
+const currentRoute = () => (location.hash.replace(/^#\/?/, "").split("/")[0] || "today");
+
+function route() {
+  if (location.hash.includes("api_key=")) { ai.captureKeyFromUrl(); applyPendingKey(); }
+  if (!D) return renderAuth("login");
+  if (!D.onboarded) return renderQuizIntro();
+  const r = currentRoute();
+  window.scrollTo(0, 0);
+  ({ today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe }[r] || renderToday)();
+}
+
+// global click actions
+document.addEventListener("click", (e) => {
+  const el = e.target.closest("[data-act]");
+  if (!el) return;
+  const fn = ACTIONS[el.dataset.act];
+  if (fn) { e.preventDefault(); fn(el, e); }
+});
+const ACTIONS = {
+  theme: toggleTheme,
+  water: (el) => { const lg = getLog(viewDate || todayKey()); const n = +el.dataset.n; lg.water = lg.water === n ? n - 1 : n; save(); renderToday(); },
+  delEntry: async (el) => {
+    const lg = getLog(viewDate || todayKey());
+    lg.entries = lg.entries.filter((x) => x.id !== el.dataset.id); save(); renderToday(); toast("Removed");
+  },
+  delEx: (el) => { const lg = getLog(viewDate || todayKey()); lg.exercise = lg.exercise.filter((x) => x.id !== el.dataset.id); save(); route(); },
+  food: (el) => openFood(allFoods().find((f) => f.id === el.dataset.id) || ui.lastResults?.find((f) => f.id === el.dataset.id)),
+  recipe: (el) => openRecipe([...(D.savedRecipes || []), ...RECIPES].find((r) => r.id === el.dataset.id)),
+  workout: (el) => openWorkout(WORKOUTS.find((w) => w.id === el.dataset.id)),
+  logFood: () => openQuickLog(),
+  logActivity: () => openActivity(),
+  dayPrev: () => { const d = keyToDate(viewDate || todayKey()); d.setDate(d.getDate() - 1); viewDate = dateKey(d); renderToday(); },
+  dayNext: () => { const d = keyToDate(viewDate || todayKey()); d.setDate(d.getDate() + 1); viewDate = dateKey(d) >= todayKey() ? null : dateKey(d); renderToday(); },
+  connectAi: () => connectAi(),
+};
+
+// ---------- TODAY
+function renderToday() {
+  const key = viewDate || todayKey();
+  const isToday = key === todayKey();
+  const lg = getLog(key), tot = dayTotals(lg), t = D.targets, p = P();
+  const dateLabel = keyToDate(key).toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  const tr = tracked();
+
+  // mascot message
+  const over = tr.filter((k) => tot[k] > t[k]);
+  const close = tr.filter((k) => !over.includes(k) && t[k] > 0 && tot[k] >= t[k] * 0.8);
+  const hour = new Date().getHours();
+  let msg, mood = "happy";
+  if (!isToday) msg = "Looking back at this day 📖";
+  else if (over.length) { msg = `You went a little over on ${over.map((k) => NUTRIENTS[k].label.toLowerCase()).join(" & ")} — that's okay! Every meal is a fresh start 💛`; mood = "calm"; }
+  else if (close.length) { const k = close[0]; msg = `Heads up: only ${fmt(Math.max(0, t[k] - tot[k]))} ${unitOf(k)} of ${NUTRIENTS[k].label.toLowerCase()} left today.`; mood = "wow"; }
+  else if (!lg.entries.length) msg = hour < 11 ? "Good morning! What's for breakfast? 🥣" : hour < 16 ? "What did you eat today? Let's log it 🍽️" : "Tell me what you ate today and I'll do the math ✨";
+  else if (hour >= 22) { msg = "Great job today! Time to wind down 🌙"; mood = "sleepy"; }
+  else msg = pickMsg(lg, tot);
+
+  // rings
+  const rings = tr.map((k) => {
+    const val = tot[k] || 0, target = t[k] ?? 0;
+    return `<div class="ring ${val > target ? "over" : ""}">${ring(val, target, NUTRIENTS[k].color)}<div class="val">${fmt(val)}<small class="muted">/${fmt(target)}</small></div><div class="lbl">${NUTRIENTS[k].emoji} ${NUTRIENTS[k].short}${unitOf(k) ? ` (${unitOf(k)})` : ""}</div></div>`;
+  }).join("");
+
+  // meals
+  const meals = MEALS.map(([m, label]) => {
+    const items = lg.entries.filter((e) => e.meal === m);
+    if (!items.length) return "";
+    return `<h4 style="margin:12px 0 2px">${label}</h4><ul class="list">${items.map(entryRow).join("")}</ul>`;
+  }).join("");
+
+  // schedule & workout
+  const sched = (D.schedule[dayId(keyToDate(key))] || []);
+  const upcoming = isToday ? sched.filter((s) => toMin(s.time) >= nowMin() - 30).slice(0, 3) : [];
+  const plan = weeklyPlan(p).find((x) => x.day === dayId(keyToDate(key)));
+  const exMin = lg.exercise.reduce((s, x) => s + x.min, 0);
+
+  shell(isToday ? `${timeGreeting()}, ${esc(p.nickname || D.name)}!` : "Your day", `
+    <span class="row" style="gap:6px"><button class="btn plain small" data-act="dayPrev" style="padding:2px 6px">‹</button>${dateLabel}${isToday ? "" : `<button class="btn plain small" data-act="dayNext" style="padding:2px 6px">›</button>`}</span>`,
+  `
+  <section class="card hero">
+    ${mascot(mood, "mascot-bob")}
+    <div class="bubble-say">${esc(msg)}</div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>🎯 Today's limits</h3><a class="btn plain small" href="#/me">Edit</a></div>
+    <div class="rings">${rings || `<p class="muted">Pick what to control in Me.</p>`}</div>
+    <div class="row" style="margin-top:14px"><button class="btn block" data-act="logFood">＋ Log food</button><a class="btn ghost block" href="#/scan">📷 Scan a meal</a></div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>🍽️ What you ate</h3><span class="pill">${lg.entries.length} item${lg.entries.length === 1 ? "" : "s"}</span></div>
+    ${meals || `<div class="empty"><div class="big">🍽️</div>Nothing logged yet.<br><button class="btn small" style="margin-top:10px" data-act="logFood">Log your first bite</button></div>`}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>💧 Water</h3><small><b>${lg.water}</b> / ${t.water} glasses</small></div>
+    <div class="cups">${Array.from({ length: Math.max(t.water, lg.water + 1) }, (_, i) => `<button class="cup ${i < lg.water ? "full" : ""}" data-act="water" data-n="${i + 1}" aria-label="Glass ${i + 1}"></button>`).join("")}</div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>🌱 Good stuff</h3></div>
+    ${meter("Protein", "💪", tot.protein, t.protein, "g", "var(--c-mint)")}
+    ${meter("Fiber", "🌾", tot.fiber, t.fiber, "g", "var(--c-leaf)")}
+    ${meter("Movement", "🏃", exMin, 30, "min", "var(--c-lav)")}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>🏃 Move</h3><button class="btn ghost small" data-act="logActivity">＋ Log activity</button></div>
+    ${plan ? `<div class="item click" data-act="workout" data-id="${plan.workout.id}"><div class="em">${plan.workout.emoji}</div><div class="body"><b>Planned: ${esc(plan.workout.name)}</b><small>${plan.workout.min} min · ${plan.workout.level}</small></div><span class="pill">Go →</span></div>` : `<p class="muted">Rest day on your plan — a short walk still feels great 🌿</p>`}
+    ${lg.exercise.length ? `<ul class="list">${lg.exercise.map((x) => `<li class="item"><div class="em">${x.emoji || "🏃"}</div><div class="body"><b>${esc(x.name)}</b><small>${x.min} min${D.settings.gentle ? "" : ` · ~${x.kcal} kcal burned`}</small></div><button class="btn plain small" data-act="delEx" data-id="${x.id}" aria-label="Remove">✕</button></li>`).join("")}</ul>` : ""}
+  </section>
+
+  ${upcoming.length ? `<section class="card"><div class="card-head"><h3>⏰ Coming up</h3><a class="btn plain small" href="#/plan">Schedule</a></div>
+    <div class="timeline">${upcoming.map((s) => `<div class="tl"><div class="time">${s.time}</div><div class="dot">${s.emoji}</div><div class="t">${esc(s.title)}</div></div>`).join("")}</div></section>` : ""}
+
+  ${weekChart()}
+
+  <section class="card soft"><h3>💡 Tip of the day</h3><p style="margin:0">${tipOfDay()}</p></section>
+  `);
+}
+
+function pickMsg(lg, tot) {
+  const t = D.targets, k = tracked()[0];
+  if (k && t[k] > 0) {
+    const left = Math.max(0, t[k] - (tot[k] || 0));
+    return `You're doing great! ${k === "treats" ? `${left} treat${left === 1 ? "" : "s"}` : `${fmt(left)} ${unitOf(k)} of ${NUTRIENTS[k].label.toLowerCase()}`} left for today 🌟`;
+  }
+  return "You're doing great today! 🌟";
+}
+
+const entryRow = (e) => `<li class="item"><div class="em">${e.image ? `<img src="${esc(e.image)}" alt="">` : e.emoji || "🍽️"}</div>
+  <div class="body"><b>${esc(e.name)}</b><small>${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")} · ${tracked().slice(0, 3).map((k) => k === "treats" ? (e.treat ? "🍩 treat" : "") : nTag(k, e.n[k])).filter(Boolean).join(" · ")}</small></div>
+  <button class="btn plain small" data-act="delEntry" data-id="${e.id}" aria-label="Remove">✕</button></li>`;
+
+const meter = (label, emoji, val, target, unit, color) => `<div class="meter"><div class="row"><span>${emoji} ${label}</span><span class="spacer"></span><small><b>${fmt(val)}</b> / ${fmt(target)} ${unit}</small></div>
+  <div class="bar"><i style="width:${Math.min(100, (val / (target || 1)) * 100)}%;background:${color}"></i></div></div>`;
+
+function weekChart() {
+  const k = tracked()[0];
+  if (!k) return "";
+  const days = [];
+  for (let i = 6; i >= 0; i--) { const d = new Date(); d.setDate(d.getDate() - i); days.push(d); }
+  const vals = days.map((d) => dayTotals(D.logs[dateKey(d)])[k] || 0);
+  const target = D.targets[k] || 1, max = Math.max(target * 1.25, ...vals, 1);
+  const avg = vals.reduce((a, b) => a + b, 0) / 7;
+  return `<section class="card"><div class="card-head"><h3>📈 This week · ${NUTRIENTS[k].label}</h3><small>avg ${fmt(avg)} ${unitOf(k)}</small></div>
+    <div class="chart"><div class="limit" style="bottom:${(target / max) * 100 * 0.8 + 14}%" title="Your limit"></div>
+    ${days.map((d, i) => `<div class="col"><div class="b ${vals[i] > target ? "over" : ""}" style="height:${(vals[i] / max) * 80}%;${vals[i] <= target ? `background:${NUTRIENTS[k].color}` : ""}"></div><div class="d">${d.toLocaleDateString(undefined, { weekday: "narrow" })}</div></div>`).join("")}
+    </div><small class="muted">Dashed line = your daily limit</small></section>`;
+}
+
+function tipOfDay() {
+  const p = P(), tips = [
+    "Drink a glass of water before each meal — thirst often feels like hunger. 💧",
+    "Add a fruit or veggie to every meal — half your plate is a great goal. 🥦",
+    "Eat slowly! It takes about 20 minutes for your brain to feel full. 🐢",
+    "Protein + fiber at breakfast keeps cravings away until lunch. 🥚",
+    "A 10-minute walk after eating helps your body handle sugar better. 🚶",
+    "Sleep matters! Tired bodies crave more sugar the next day. 😴",
+    "Read labels: 4 g of sugar ≈ 1 teaspoon. 🔎",
+    "Keep healthy snacks where you can see them, and treats out of sight. 👀",
+  ];
+  if (+p.sodas >= 1) tips.push("Swap one soda for sparkling water with fruit — that's ~35 g less sugar! 🫧", "Try diluting juice half-and-half with water to cut the sugar. 🧃");
+  if (p.sweets === "daily" || p.sweets === "multi") tips.push("Craving sweets? Try frozen grapes, berries with yogurt, or 2 squares of dark chocolate. 🍫");
+  if (p.emotional === "often") tips.push("Before a snack, pause and ask: am I hungry, or bored/stressed? A short walk or a chat can help. 💛");
+  if ((p.conditions || []).includes("hypertension")) tips.push("Season with herbs, lemon and garlic instead of salt — your heart will thank you. 🌿");
+  if (p.lateEating === "often") tips.push("Brush your teeth after dinner — it signals 'kitchen closed' to your brain. 🪥");
+  if (+p.coffee >= 2) tips.push("Try to stop caffeine 8 hours before bed for better sleep. ☕");
+  const doy = Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 0)) / 864e5);
+  return tips[doy % tips.length];
+}
+
+// ---------- food detail & logging
+function openFood(food, opts = {}) {
+  if (!food) return;
+  let qty = opts.qty || 1, meal = opts.meal || mealNow();
+  const key = viewDate || todayKey();
+  const draw = (m) => {
+    const tot = dayTotals(getLog(key));
+    const v = verdict(food, qty, P(), D.targets, tracked(), tot);
+    const n = scaled(food.n, qty);
+    const fav = D.favorites.includes(food.id);
+    const swaps = findSwaps(food);
+    const show = ["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine", "alcohol"].filter((k) => !(D.settings.gentle && k === "kcal") && (n[k] || ["kcal", "sugar", "carbs", "protein"].includes(k)));
+    m.innerHTML = `<div class="grab"></div>
+      <div class="row"><div class="item" style="border:0;padding:0;flex:1"><div class="em" style="width:56px;height:56px;font-size:1.8rem">${food.image ? `<img src="${esc(food.image)}" alt="">` : food.emoji}</div><div class="body"><h2 style="margin:0;white-space:normal">${esc(food.name)}</h2><small>${esc(food.serving)}</small></div></div>
+      <div class="grade ${v.score.grade}" title="Health grade">${v.score.grade}</div></div>
+      <div class="verdict ${v.key}"><h3>${v.emoji} ${v.title}</h3><div>${v.text}</div>
+        ${v.reasons.length || v.good.length ? `<ul>${v.reasons.map((r) => `<li>${r.icon} ${esc(r.text)}</li>`).join("")}${v.good.map((g) => `<li>✅ ${esc(g)}</li>`).join("")}</ul>` : ""}</div>
+      <div class="nutri">${show.map((k) => `<div><b>${fmt(n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+      ${swaps.length && v.level >= 1 ? `<h3 style="margin-top:16px">🔄 Healthier swaps</h3><ul class="list">${swaps.map((s) => `<li class="item click" data-swap="${s.id}"><div class="em">${s.emoji}</div><div class="body"><b>${esc(s.name)}</b><small>${esc(s.serving)}</small></div><div class="grade ${healthScore(s).grade}">${healthScore(s).grade}</div></li>`).join("")}</ul>` : ""}
+      <hr>
+      <div class="row wrap" style="justify-content:space-between">
+        <div class="qty"><button data-q="-">−</button><b>${fmt(qty)}</b><button data-q="+">＋</button><small class="muted">servings</small></div>
+        <select class="input" id="mealSel" style="width:auto">${MEALS.map(([k, l]) => `<option value="${k}" ${k === meal ? "selected" : ""}>${l}</option>`).join("")}</select>
+      </div>
+      <div class="row" style="margin-top:14px">
+        <button class="btn ghost" id="favBtn" aria-label="Favourite">${fav ? "★" : "☆"}</button>
+        <button class="btn block lg" id="logBtn">Log it${key !== todayKey() ? " (that day)" : ""} ✓</button>
+      </div>
+      ${food.source === "off" ? `<p class="muted center" style="font-size:.75rem;margin-top:10px">Data from Open Food Facts</p>` : food.source === "ai" ? `<p class="muted center" style="font-size:.75rem;margin-top:10px">AI estimate — real values may vary</p>` : ""}`;
+    m.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => { qty = Math.max(0.5, qty + (b.dataset.q === "+" ? 0.5 : -0.5)); draw(m); }));
+    m.querySelector("#mealSel").onchange = (e) => (meal = e.target.value);
+    m.querySelector("#favBtn").onclick = () => {
+      if (fav) D.favorites = D.favorites.filter((x) => x !== food.id);
+      else { D.favorites.push(food.id); if (!allFoods().some((f) => f.id === food.id)) D.customFoods.push({ ...food }); }
+      save(); draw(m);
+    };
+    m.querySelectorAll("[data-swap]").forEach((el) => (el.onclick = () => { close(); openFood(FOODS.find((f) => f.id === el.dataset.swap), { meal }); }));
+    m.querySelector("#logBtn").onclick = () => {
+      logEntry(food, qty, meal, key);
+      close();
+      toast(v.level >= 2 ? "Logged. Tomorrow's a new day 💛" : "Logged! Yum ✨");
+      if (currentRoute() === "today") renderToday(); else route();
+    };
+  };
+  const close = modal("", (m) => draw(m));
+}
+
+function logEntry(food, qty, meal, key = todayKey(), extra = {}) {
+  getLog(key).entries.push({
+    id: uid(), name: food.name, emoji: food.emoji, serving: food.serving, qty, meal, time: Date.now(),
+    n: scaled(food.n, qty), treat: isTreat(food), tags: food.tags, foodId: food.id, image: food.image, ...extra,
+  });
+  save();
+}
+
+function findSwaps(food) {
+  const cats = ["drink", "sweet", "snack", "meal", "fastfood", "grain", "dairy", "protein"];
+  const cat = cats.find((c) => (food.tags || []).includes(c));
+  if (!cat) return [];
+  const p = P(), mine = healthScore(food).score;
+  return FOODS.filter((f) => f.id !== food.id && f.tags.includes(cat) && healthScore(f).score >= mine + 10)
+    .filter((f) => verdict(f, 1, p, D.targets, [], {}).level < 3)
+    .sort((a, b) => healthScore(b).score - healthScore(a).score).slice(0, 3);
+}
+
+function openQuickLog() {
+  location.hash = "#/food";
+  ui.foodTab = "search";
+  setTimeout(() => $("#foodQ")?.focus(), 80);
+}
+
+// ---------- FOOD tab
+function foodBadge(f) {
+  const v = verdict(f, 1, P(), D.targets, tracked(), dayTotals(getLog(viewDate || todayKey())));
+  const dot = ["💚", "💛", "🧡", "⛔"][v.level];
+  return `<li class="item click" data-act="food" data-id="${f.id}"><div class="em">${f.image ? `<img src="${esc(f.image)}" alt="" loading="lazy">` : f.emoji}</div>
+    <div class="body"><b>${esc(f.name)}</b><small>${esc(f.serving)} · ${tracked().filter((k) => k !== "treats").slice(0, 2).map((k) => nTag(k, f.n[k])).join(" · ")}</small></div>
+    <span title="${esc(v.title)}">${dot}</span><div class="grade ${v.score.grade}">${v.score.grade}</div></li>`;
+}
+
+function renderFood() {
+  const tab = ui.foodTab;
+  shell("Food", "Look up, log & cook", `
+    <div class="tabs"><button class="${tab === "search" ? "on" : ""}" data-ft="search">🔎 Look up</button><button class="${tab === "recipes" ? "on" : ""}" data-ft="recipes">👩‍🍳 Recipes</button><button class="${tab === "mine" ? "on" : ""}" data-ft="mine">★ Mine</button></div>
+    <div id="foodBody"></div>`);
+  $$("[data-ft]").forEach((b) => (b.onclick = () => { ui.foodTab = b.dataset.ft; renderFood(); }));
+  ({ search: foodSearch, recipes: foodRecipes, mine: foodMine })[tab]();
+}
+
+function foodSearch() {
+  const cats = [["all", "All"], ["fruit", "🍎 Fruit"], ["veg", "🥦 Veg"], ["protein", "🍗 Protein"], ["grain", "🍞 Grains"], ["dairy", "🥛 Dairy"], ["drink", "🥤 Drinks"], ["snack", "🥨 Snacks"], ["sweet", "🍩 Sweets"], ["meal", "🍝 Meals"], ["fastfood", "🍔 Fast food"]];
+  $("#foodBody").innerHTML = `
+    <div class="card">
+      <input class="input" id="foodQ" type="search" placeholder="Search a food… e.g. banana, pizza, latte" value="${esc(ui.foodQuery)}" autocomplete="off">
+      <div class="chips" style="margin-top:10px;overflow-x:auto;flex-wrap:nowrap;padding-bottom:4px">${cats.map(([c, l]) => `<button class="chip sm ${ui.foodCat === c ? "on" : ""}" data-cat="${c}" style="white-space:nowrap">${l}</button>`).join("")}</div>
+    </div>
+    <div class="card"><ul class="list" id="foodList"></ul><div id="moreSearch"></div></div>
+    <div class="card soft">
+      <h3>🛒 Packaged food?</h3>
+      <p class="muted" style="margin-bottom:8px">Type the barcode number from the package to get the exact label info.</p>
+      <div class="row"><input class="input" id="barcode" inputmode="numeric" placeholder="e.g. 5449000000996"><button class="btn" id="barcodeBtn">Find</button></div>
+    </div>`;
+  const draw = () => {
+    const q = ui.foodQuery.trim().toLowerCase();
+    let list = allFoods();
+    if (ui.foodCat !== "all") list = list.filter((f) => f.tags.includes(ui.foodCat));
+    if (q) list = list.filter((f) => f.name.toLowerCase().includes(q)).sort((a, b) => a.name.toLowerCase().indexOf(q) - b.name.toLowerCase().indexOf(q));
+    else list = list.slice(0, 60);
+    $("#foodList").innerHTML = list.map(foodBadge).join("") || `<div class="empty"><div class="big">🔎</div>Not in my pocket list.</div>`;
+    $("#moreSearch").innerHTML = q ? `<hr><p class="muted" style="margin-bottom:8px">Can't find "${esc(q)}"? Try:</p>
+      <div class="row wrap"><button class="btn ghost small" id="offBtn">🌍 Search 3M+ products online</button><button class="btn ghost small" id="aiFoodBtn">✨ Ask AI to estimate</button></div><ul class="list" id="offList"></ul>` : "";
+    $("#offBtn")?.addEventListener("click", async (e) => {
+      e.target.disabled = true; e.target.textContent = "Searching…";
+      try {
+        const res = await searchOFF(q);
+        ui.lastResults = res;
+        $("#offList").innerHTML = res.map(foodBadge).join("") || `<p class="muted">No products found.</p>`;
+      } catch (err) { toast(err.message); }
+      e.target.disabled = false; e.target.textContent = "🌍 Search 3M+ products online";
+    });
+    $("#aiFoodBtn")?.addEventListener("click", async (e) => {
+      if (!D.settings.ai.key) return connectAiPrompt();
+      e.target.disabled = true; e.target.textContent = "Thinking…";
+      try {
+        const r = await ai.estimateFood(D.settings, ui.foodQuery);
+        const food = { id: "ai" + uid(), name: r.name || ui.foodQuery, emoji: r.emoji || "🍽️", serving: r.serving || "1 serving", n: normN(r.n), tags: r.tags || [], source: "ai" };
+        ui.lastResults = [food];
+        openFood(food);
+      } catch (err) { aiError(err); }
+      e.target.disabled = false; e.target.textContent = "✨ Ask AI to estimate";
+    });
+  };
+  draw();
+  $("#foodQ").oninput = (e) => { ui.foodQuery = e.target.value; draw(); };
+  $$("[data-cat]").forEach((b) => (b.onclick = () => { ui.foodCat = b.dataset.cat; $$("[data-cat]").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
+  $("#barcodeBtn").onclick = async () => {
+    const code = $("#barcode").value.replace(/\D/g, "");
+    if (code.length < 6) return toast("Enter the numbers under the barcode");
+    $("#barcodeBtn").textContent = "…";
+    try {
+      const f = await barcodeOFF(code);
+      if (!f) toast("Product not found 😕"); else { ui.lastResults = [f]; openFood(f); }
+    } catch { toast("Couldn't reach the food database"); }
+    $("#barcodeBtn").textContent = "Find";
+  };
+}
+
+const normN = (n = {}) => Object.fromEntries(["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine", "alcohol"].map((k) => [k, Math.max(0, +n[k] || 0)]));
+
+function recipeFits(r) {
+  const p = P();
+  for (const a of p.allergies || []) if (r.tags.includes("a:" + a)) return false;
+  if (p.dietStyle === "vegan" && !r.tags.includes("vegan")) return false;
+  if (p.dietStyle === "vegetarian" && !r.tags.includes("vegetarian") && !r.tags.includes("vegan")) return false;
+  if (p.dietStyle === "pescatarian" && !["vegan", "vegetarian", "pescatarian"].some((t) => r.tags.includes(t))) return false;
+  return true;
+}
+
+function foodRecipes() {
+  const meals = [["all", "All"], ["breakfast", "🌅 Breakfast"], ["lunch", "☀️ Lunch"], ["dinner", "🌙 Dinner"], ["snack", "🍪 Snacks"], ["drink", "🥤 Drinks"]];
+  let list = [...(D.savedRecipes || []), ...RECIPES];
+  if (ui.recipeMeal !== "all") list = list.filter((r) => r.meal === ui.recipeMeal);
+  if (ui.fitsMe) list = list.filter((r) => r.ai || recipeFits(r));
+  const maxTime = +P().cookTime || 60;
+  $("#foodBody").innerHTML = `
+    <div class="card" style="background:linear-gradient(135deg,var(--primary-soft),var(--surface))">
+      <h3>✨ Make me a recipe</h3>
+      <p class="muted" style="margin-bottom:8px">Tell the AI chef what you're craving or what's in your fridge — it knows your goals, allergies and taste.</p>
+      <textarea class="input" id="recipeReq" placeholder="e.g. a healthier pizza · something sweet but low sugar · I have eggs, spinach and rice" style="min-height:70px"></textarea>
+      <button class="btn block" id="recipeBtn" style="margin-top:10px">Create recipe 👩‍🍳</button>
+    </div>
+    <div class="chips" style="margin-bottom:12px">${meals.map(([m, l]) => `<button class="chip sm ${ui.recipeMeal === m ? "on" : ""}" data-meal="${m}">${l}</button>`).join("")}
+      <button class="chip sm ${ui.fitsMe ? "on" : ""}" id="fitsMe">✓ Fits my diet</button></div>
+    <div class="card"><ul class="list">${list.map((r) => {
+      const fits = r.time <= maxTime + 10;
+      return `<li class="item click" data-act="recipe" data-id="${r.id}"><div class="em">${r.emoji}</div><div class="body"><b>${esc(r.name)}</b>
+        <small>⏱ ${r.time} min${fits ? "" : " (longer than you like)"} · ${D.settings.gentle ? "" : `${Math.round(r.n.kcal)} kcal · `}${fmt(r.n.sugar)} g sugar${r.ai ? " · ✨ yours" : ""}</small></div><div class="grade ${healthScore({ n: r.n, tags: [] }).grade}">${healthScore({ n: r.n, tags: [] }).grade}</div></li>`;
+    }).join("") || `<div class="empty"><div class="big">🥄</div>No recipes match — try the AI chef!</div>`}</ul></div>`;
+  $$("[data-meal]").forEach((b) => (b.onclick = () => { ui.recipeMeal = b.dataset.meal; foodRecipes(); }));
+  $("#fitsMe").onclick = () => { ui.fitsMe = !ui.fitsMe; foodRecipes(); };
+  $("#recipeBtn").onclick = async (e) => {
+    const req = $("#recipeReq").value.trim() || "a healthy meal I'd love, based on my favourite foods";
+    if (!D.settings.ai.key) return connectAiPrompt();
+    e.target.disabled = true; e.target.innerHTML = `Cooking up ideas… 🍳`;
+    try {
+      const r = await ai.makeRecipe(D.settings, req, profileSummary(D));
+      const recipe = { id: "ai" + uid(), name: r.name, emoji: r.emoji || "🍽️", time: +r.time || 20, serves: +r.serves || 1, meal: r.meal || "dinner", tags: [], ingredients: r.ingredients || [], steps: r.steps || [], n: normN(r.n), why: r.why, ai: true };
+      openRecipe(recipe, true);
+    } catch (err) { aiError(err); }
+    e.target.disabled = false; e.target.textContent = "Create recipe 👩‍🍳";
+  };
+}
+
+function openRecipe(r, unsaved = false) {
+  if (!r) return;
+  const saved = D.savedRecipes.some((x) => x.id === r.id);
+  const asFood = { id: r.id, name: r.name, emoji: r.emoji, serving: "1 serving", n: r.n, tags: r.tags };
+  const v = verdict(asFood, 1, P(), D.targets, tracked(), dayTotals(getLog(viewDate || todayKey())));
+  modal(`
+    <div class="row"><span style="font-size:2.4rem">${r.emoji}</span><div style="flex:1"><h2 style="margin:0">${esc(r.name)}</h2><small class="muted">⏱ ${r.time} min · serves ${r.serves}</small></div></div>
+    ${r.why ? `<p class="bubble-say" style="margin-top:12px">${esc(r.why)}</p>` : ""}
+    <div class="verdict ${v.key}"><h3>${v.emoji} ${v.title}</h3>${v.reasons.length ? `<ul>${v.reasons.map((x) => `<li>${x.icon} ${esc(x.text)}</li>`).join("")}</ul>` : ""}</div>
+    <div class="nutri">${["kcal", "sugar", "carbs", "protein", "fiber", "sodium"].filter((k) => !(D.settings.gentle && k === "kcal")).map((k) => `<div><b>${fmt(r.n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+    <small class="muted">per serving</small>
+    <h3 style="margin-top:14px">🛒 Ingredients</h3><ul>${r.ingredients.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>
+    <h3>👩‍🍳 Steps</h3><ol class="recipe-steps">${r.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+    <div class="row" style="margin-top:14px">
+      ${r.ai ? `<button class="btn ghost" id="saveR">${saved ? "🗑 Remove" : "★ Save"}</button>` : ""}
+      <button class="btn block" id="logR">Log a serving ✓</button>
+    </div>`, (m, close) => {
+    m.querySelector("#logR").onclick = () => { logEntry(asFood, 1, mealNow(), viewDate || todayKey()); close(); toast("Logged! Enjoy 😋"); route(); };
+    m.querySelector("#saveR")?.addEventListener("click", () => {
+      if (saved) D.savedRecipes = D.savedRecipes.filter((x) => x.id !== r.id); else D.savedRecipes.unshift(r);
+      save(); close(); toast(saved ? "Removed" : "Saved to your recipes ★"); if (currentRoute() === "food") renderFood();
+    });
+    void unsaved;
+  });
+}
+
+function foodMine() {
+  const favs = D.favorites.map((id) => allFoods().find((f) => f.id === id)).filter(Boolean);
+  const recent = [];
+  const seen = new Set();
+  Object.keys(D.logs).sort().reverse().slice(0, 14).forEach((k) => D.logs[k].entries.slice().reverse().forEach((e) => {
+    if (!seen.has(e.name) && recent.length < 12) { seen.add(e.name); recent.push(e); }
+  }));
+  $("#foodBody").innerHTML = `
+    <div class="card"><div class="card-head"><h3>★ Favourites</h3></div><ul class="list">${favs.map(foodBadge).join("") || `<p class="muted">Tap ☆ on any food to save it here.</p>`}</ul></div>
+    <div class="card"><div class="card-head"><h3>🕘 Recently eaten</h3></div><ul class="list">${recent.map((e) => `<li class="item click" data-relog="${e.id}"><div class="em">${e.emoji || "🍽️"}</div><div class="body"><b>${esc(e.name)}</b><small>${esc(e.serving || "")}</small></div><span class="pill">＋ again</span></li>`).join("") || `<p class="muted">Nothing yet.</p>`}</ul></div>
+    <div class="card"><div class="card-head"><h3>✏️ Add your own food</h3></div>
+      <form id="customForm">
+        <div class="grid2"><label class="field"><span>Name</span><input class="input" name="name" required></label><label class="field"><span>Serving</span><input class="input" name="serving" placeholder="1 bowl" required></label></div>
+        <div class="grid2">${["kcal:Calories", "sugar:Sugar (g)", "carbs:Carbs (g)", "fat:Fat (g)", "satFat:Sat fat (g)", "protein:Protein (g)", "fiber:Fiber (g)", "sodium:Sodium (mg)", "caffeine:Caffeine (mg)", "alcohol:Alcohol (g)"].map((s) => { const [k, l] = s.split(":"); return `<label class="field"><span>${l}</span><input class="input" name="${k}" type="number" step="any" min="0" value="0"></label>`; }).join("")}</div>
+        <label class="check" style="margin-bottom:12px"><input type="checkbox" name="treat"> It's a treat / junk food</label>
+        <button class="btn block">Save food</button>
+      </form></div>`;
+  $$("[data-relog]").forEach((el) => (el.onclick = () => {
+    const e = recent.find((x) => x.id === el.dataset.relog);
+    const base = { id: e.foodId || e.id, name: e.name, emoji: e.emoji, serving: e.serving, n: scaled(e.n, 1 / (e.qty || 1)), tags: e.tags || (e.treat ? ["upf"] : []), image: e.image };
+    openFood(allFoods().find((f) => f.id === e.foodId) || base);
+  }));
+  $("#customForm").onsubmit = (ev) => {
+    ev.preventDefault();
+    const f = new FormData(ev.target);
+    const food = { id: "c" + uid(), name: f.get("name"), emoji: "🍽️", serving: f.get("serving"), n: normN(Object.fromEntries(f)), tags: f.get("treat") ? ["upf", "snack"] : ["meal"], custom: true };
+    D.customFoods.push(food); D.favorites.push(food.id); save();
+    toast("Saved ★"); foodMine();
+  };
+}
+
+// ---------- SCAN
+function renderScan() {
+  const s = ui.scanState;
+  shell("Scan your food", "Snap a pic — I'll tell you what's in it", `<div id="scanBody"></div>`);
+  const body = $("#scanBody");
+  if (!s) {
+    body.innerHTML = `
+      ${!D.settings.ai.key ? aiConnectCard("Photo scanning uses an AI helper to recognise food.") : ""}
+      <label class="drop" for="photoIn">
+        <div class="big">📸</div><h3>Take or choose a photo</h3>
+        <p class="muted" style="margin:0">A meal, a snack, a drink — or a nutrition label / barcode</p>
+      </label>
+      <input type="file" id="photoIn" accept="image/*" capture="environment" class="sr">
+      <div class="card soft" style="margin-top:14px">
+        <h3>How it works</h3>
+        <ol style="margin:0;padding-left:20px"><li>Snap your food (good light helps!)</li><li>Nibble finds each item and estimates sugar, calories &amp; more</li><li>You get a personal "should I eat this?" answer and can log it in one tap</li></ol>
+      </div>`;
+    $("#photoIn").onchange = async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const dataUrl = await resizeImage(file);
+        ui.scanState = { img: dataUrl, file };
+        renderScan();
+      } catch (err) { toast(err.message); }
+    };
+    return;
+  }
+  if (s.stage === "loading") {
+    body.innerHTML = `<div class="card center"><img class="preview" src="${s.img}" alt="Your photo"><div class="spinner"></div><p><b>Nib is looking closely…</b></p><p class="muted">Identifying foods and estimating nutrition</p></div>`;
+    return;
+  }
+  if (s.result) return drawScanResult(body, s);
+  body.innerHTML = `
+    <div class="card"><img class="preview" src="${s.img}" alt="Your photo">
+      <label class="field" style="margin-top:12px"><span>Anything I should know? (optional)</span><input class="input" id="scanNote" placeholder="e.g. it's a small portion · the drink is diet"></label>
+      <div class="row"><button class="btn ghost" id="retake">Retake</button><button class="btn block lg" id="analyze">Analyze ✨</button></div>
+    </div>`;
+  $("#retake").onclick = () => { ui.scanState = null; renderScan(); };
+  $("#analyze").onclick = () => analyze($("#scanNote").value.trim());
+}
+
+async function analyze(note) {
+  const s = ui.scanState;
+  s.stage = "loading"; renderScan();
+  // 1) Try barcode detection (supported on many Android/Chrome devices)
+  try {
+    if ("BarcodeDetector" in window) {
+      const bmp = await createImageBitmap(s.file);
+      const codes = await new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] }).detect(bmp);
+      if (codes[0]) {
+        const f = await barcodeOFF(codes[0].rawValue);
+        if (f) { ui.scanState = null; renderScan(); ui.lastResults = [f]; openFood(f); return; }
+      }
+    }
+  } catch { /* fall through to AI */ }
+  if (!D.settings.ai.key) { s.stage = null; renderScan(); return connectAiPrompt(); }
+  try {
+    const r = await ai.analyzePhoto(D.settings, s.img, profileSummary(D), note);
+    s.result = r; s.stage = null;
+  } catch (err) { s.stage = null; aiError(err); }
+  if (currentRoute() === "scan") renderScan();
+}
+
+function drawScanResult(body, s) {
+  const r = s.result;
+  if (!r.isFood || !(r.items || []).length) {
+    body.innerHTML = `<div class="card center"><img class="preview" src="${s.img}" alt=""><div class="empty"><div class="big">🤔</div><b>I couldn't spot any food here.</b><p>Try a clearer, closer photo.</p></div><button class="btn block" id="again">Try another photo</button></div>`;
+    $("#again").onclick = () => { ui.scanState = null; renderScan(); };
+    return;
+  }
+  const items = r.items.map((it) => ({ id: "ai" + uid(), name: it.name, emoji: it.emoji || "🍽️", serving: it.portion || "1 portion", n: normN(it.n), tags: it.tags || [], source: "ai" }));
+  const combined = { id: "scan", name: r.dish || items.map((i) => i.name).join(" + "), emoji: "📸", serving: "as pictured", tags: [...new Set(items.flatMap((i) => i.tags))], n: normN(items.reduce((acc, i) => { for (const k in i.n) acc[k] = (acc[k] || 0) + i.n[k]; return acc; }, {})) };
+  const v = verdict(combined, 1, P(), D.targets, tracked(), dayTotals(getLog(viewDate || todayKey())));
+  const keys = ["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine"].filter((k) => !(D.settings.gentle && k === "kcal") && (combined.n[k] || ["kcal", "sugar", "protein"].includes(k)));
+  body.innerHTML = `
+    <div class="card"><img class="preview" src="${s.img}" alt="">
+      <h2 style="margin-top:12px">${esc(combined.name)}</h2>
+      <small class="muted">Confidence: ${esc(r.confidence || "medium")} · AI estimate</small>
+      <div class="verdict ${v.key}"><h3>${v.emoji} ${v.title}</h3><div>${esc(r.advice || v.text)}</div>
+        ${v.reasons.length || v.good.length ? `<ul>${v.reasons.map((x) => `<li>${x.icon} ${esc(x.text)}</li>`).join("")}${v.good.map((g) => `<li>✅ ${esc(g)}</li>`).join("")}</ul>` : ""}</div>
+      <div class="nutri">${keys.map((k) => `<div><b>${fmt(combined.n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+      ${r.swap ? `<p class="bubble-say" style="margin-top:12px">🔄 <b>Swap idea:</b> ${esc(r.swap)}</p>` : ""}
+    </div>
+    <div class="card"><h3>What I found</h3><ul class="list">${items.map((i, idx) => `<li class="item"><label class="check"><input type="checkbox" data-pick="${idx}" checked></label><div class="em">${i.emoji}</div><div class="body"><b>${esc(i.name)}</b><small>${esc(i.serving)} · ${tracked().filter((k) => k !== "treats").slice(0, 2).map((k) => nTag(k, i.n[k])).join(" · ")}</small></div><button class="btn plain small" data-open="${idx}">Details</button></li>`).join("")}</ul>
+      <div class="row" style="margin-top:10px"><select class="input" id="scanMeal" style="width:auto">${MEALS.map(([k, l]) => `<option value="${k}" ${k === mealNow() ? "selected" : ""}>${l}</option>`).join("")}</select><button class="btn block" id="logAll">Log selected ✓</button></div>
+      <button class="btn plain block" id="again" style="margin-top:6px">Scan something else</button>
+    </div>
+    <p class="muted center" style="font-size:.78rem">Estimates from a photo can be off — adjust portions if needed. Not medical advice.</p>`;
+  $$("[data-open]").forEach((b) => (b.onclick = () => { ui.lastResults = items; openFood(items[+b.dataset.open]); }));
+  $("#again").onclick = () => { ui.scanState = null; renderScan(); };
+  $("#logAll").onclick = () => {
+    const meal = $("#scanMeal").value;
+    const picked = $$("[data-pick]").filter((c) => c.checked).map((c) => items[+c.dataset.pick]);
+    if (!picked.length) return toast("Pick at least one item");
+    picked.forEach((it) => logEntry(it, 1, meal, viewDate || todayKey()));
+    ui.scanState = null;
+    toast(`Logged ${picked.length} item${picked.length > 1 ? "s" : ""} ✨`);
+    location.hash = "#/today";
+  };
+}
+
+// ---------- PLAN (schedule + exercise)
+function renderPlan() {
+  const tab = ui.planTab;
+  shell("Your plan", "Schedule & movement", `
+    <div class="tabs"><button class="${tab === "schedule" ? "on" : ""}" data-pt="schedule">🗓️ Schedule</button><button class="${tab === "move" ? "on" : ""}" data-pt="move">🏃 Exercise</button></div>
+    <div id="planBody"></div>`);
+  $$("[data-pt]").forEach((b) => (b.onclick = () => { ui.planTab = b.dataset.pt; renderPlan(); }));
+  (tab === "schedule" ? planSchedule : planMove)();
+}
+
+function planSchedule() {
+  const day = ui.planDay || dayId();
+  const isToday = day === dayId();
+  const items = (D.schedule[day] ||= []).slice().sort((a, b) => toMin(a.time) - toMin(b.time));
+  const nm = nowMin();
+  const nowIdx = isToday ? items.reduce((acc, it, i) => (toMin(it.time) <= nm ? i : acc), -1) : -1;
+  $("#planBody").innerHTML = `
+    <div class="daypick">${DAYS.map((d) => `<button class="${d === day ? "on" : ""}" data-day="${d}">${d[0].toUpperCase() + d.slice(1, 3)}${d === dayId() ? "•" : ""}</button>`).join("")}</div>
+    <div class="card">
+      <div class="card-head"><h3>${DAY_NAMES[day]}${isToday ? " · today" : ""}</h3><button class="btn ghost small" id="addBlock">＋ Add</button></div>
+      <div class="timeline">${items.map((it, i) => `<div class="tl click ${i === nowIdx ? "now" : ""} ${isToday && i < nowIdx ? "past" : ""}" data-block="${it.id}" style="cursor:pointer"><div class="time">${it.time}</div><div class="dot">${it.emoji}</div><div class="t">${esc(it.title)}</div><span class="muted">›</span></div>`).join("") || `<div class="empty">Empty day. Add something!</div>`}</div>
+    </div>
+    <div class="card soft">
+      <p class="muted" style="margin:0 0 10px">Your schedule was built from your quiz answers. Later on it can sync with other apps too.</p>
+      <div class="row wrap"><button class="btn ghost small" id="copyDay">Copy this day to…</button><button class="btn ghost small" id="regen">↻ Rebuild from my answers</button></div>
+    </div>`;
+  $$("[data-day]").forEach((b) => (b.onclick = () => { ui.planDay = b.dataset.day; planSchedule(); }));
+  $$("[data-block]").forEach((el) => (el.onclick = () => editBlock(day, items.find((x) => x.id === el.dataset.block))));
+  $("#addBlock").onclick = () => editBlock(day, null);
+  $("#regen").onclick = async () => { if (await confirmBox("Rebuild schedule?", "This replaces your whole weekly schedule with a fresh one from your quiz answers.", "Rebuild")) { D.schedule = generateSchedule(P()); save(); planSchedule(); } };
+  $("#copyDay").onclick = () => modal(`<h2>Copy ${DAY_NAMES[day]} to…</h2><div class="chips">${DAYS.filter((d) => d !== day).map((d) => `<button class="chip" data-to="${d}">${DAY_NAMES[d]}</button>`).join("")}</div><button class="btn block" id="doCopy" style="margin-top:16px">Copy</button>`, (m, close) => {
+    m.querySelectorAll("[data-to]").forEach((c) => (c.onclick = () => c.classList.toggle("on")));
+    m.querySelector("#doCopy").onclick = () => {
+      m.querySelectorAll("[data-to].on").forEach((c) => (D.schedule[c.dataset.to] = D.schedule[day].map((x) => ({ ...x, id: uid() }))));
+      save(); close(); toast("Copied!");
+    };
+  });
+}
+
+function editBlock(day, it) {
+  const emojis = ["🌅", "🥣", "🥗", "🍽️", "🍎", "📚", "💼", "💪", "🏃", "🧘", "💧", "💊", "🎮", "👫", "🛁", "🌙", "😴", "⭐"];
+  let em = it?.emoji || "⭐";
+  modal(`<h2>${it ? "Edit" : "Add"} activity</h2>
+    <label class="field"><span>What</span><input class="input" id="bTitle" value="${esc(it?.title || "")}" placeholder="e.g. Piano practice"></label>
+    <label class="field"><span>Time</span><input class="input" id="bTime" type="time" value="${it?.time || "12:00"}" style="max-width:160px"></label>
+    <div class="chips" id="emojis">${emojis.map((e) => `<button class="chip sm ${e === em ? "on" : ""}" data-e="${e}">${e}</button>`).join("")}</div>
+    <div class="row" style="margin-top:16px">${it ? `<button class="btn danger" id="bDel">Delete</button>` : ""}<button class="btn block" id="bSave">Save</button></div>`, (m, close) => {
+    m.querySelectorAll("[data-e]").forEach((b) => (b.onclick = () => { em = b.dataset.e; m.querySelectorAll("[data-e]").forEach((x) => x.classList.toggle("on", x === b)); }));
+    m.querySelector("#bSave").onclick = () => {
+      const title = m.querySelector("#bTitle").value.trim();
+      if (!title) return toast("Give it a name");
+      const time = m.querySelector("#bTime").value || "12:00";
+      if (it) Object.assign(it, { title, time, emoji: em });
+      else D.schedule[day].push({ id: uid(), title, time, emoji: em, type: "custom" });
+      save(); close(); planSchedule();
+    };
+    m.querySelector("#bDel")?.addEventListener("click", () => { D.schedule[day] = D.schedule[day].filter((x) => x.id !== it.id); save(); close(); planSchedule(); });
+  });
+}
+
+function planMove() {
+  const p = P(), plan = weeklyPlan(p);
+  // minutes this week (Mon..today)
+  const now = new Date(), monday = new Date(now); monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+  let weekMin = 0; const doneDays = new Set();
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(monday); d.setDate(monday.getDate() + i);
+    const lg = D.logs[dateKey(d)];
+    const m = (lg?.exercise || []).reduce((s, x) => s + x.min, 0);
+    weekMin += m; if (m) doneDays.add(DAYS[i]);
+  }
+  const goal = p.age < 18 ? 420 : 150;
+  const likes = p.exerciseLikes || [];
+  const lib = WORKOUTS.slice().sort((a, b) => (likes.includes(b.type) ? 1 : 0) - (likes.includes(a.type) ? 1 : 0));
+  $("#planBody").innerHTML = `
+    <div class="card">
+      <div class="card-head"><h3>⚡ This week</h3><small><b>${weekMin}</b> / ${goal} min</small></div>
+      <div class="bar"><i style="width:${Math.min(100, (weekMin / goal) * 100)}%;background:linear-gradient(90deg,var(--c-mint),var(--c-sky))"></i></div>
+      <small class="muted">${p.age < 18 ? "Teens: aim for ~60 min of activity a day." : "Health experts suggest 150+ min of moderate activity a week."}</small>
+      <button class="btn block" data-act="logActivity" style="margin-top:12px">＋ Log activity</button>
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>🗓️ Your weekly plan</h3><small>${plan.length} days</small></div>
+      <ul class="list">${plan.map(({ day, workout: w }) => `<li class="item click" data-act="workout" data-id="${w.id}"><div class="em">${doneDays.has(day) ? "✅" : w.emoji}</div><div class="body"><b>${DAY_NAMES[day]} — ${esc(w.name)}</b><small>${w.min} min · ${w.level}${day === dayId() ? " · today!" : ""}</small></div><span class="muted">›</span></li>`).join("")}</ul>
+      ${p.injuries ? `<p class="muted" style="font-size:.85rem">🩹 Remember to go easy on: ${esc(p.injuries)}. Stop if anything hurts.</p>` : ""}
+    </div>
+    <div class="card">
+      <div class="card-head"><h3>📚 Workout ideas</h3></div>
+      <ul class="list">${lib.map((w) => `<li class="item click" data-act="workout" data-id="${w.id}"><div class="em">${w.emoji}</div><div class="body"><b>${esc(w.name)}${likes.includes(w.type) ? " 💗" : ""}</b><small>${w.min} min · ${w.level}</small></div><span class="muted">›</span></li>`).join("")}</ul>
+    </div>
+    <div class="card soft"><h3>✨ Want a custom plan?</h3><p class="muted">Ask Coach Nib for a workout made just for you.</p><a class="btn ghost" href="#/coach" id="askPlan">Ask the coach →</a></div>`;
+  $("#askPlan").onclick = () => { ui.coachPrefill = "Make me a workout for today based on my plan and how I feel."; };
+}
+
+function openWorkout(w) {
+  if (!w) return;
+  const kg = P().weight;
+  modal(`<div class="row"><span style="font-size:2.4rem">${w.emoji}</span><div><h2 style="margin:0">${esc(w.name)}</h2><small class="muted">${w.min} min · ${w.level}${D.settings.gentle ? "" : ` · ~${kcalBurned(w.met, w.min, kg)} kcal`}</small></div></div>
+    <ol class="recipe-steps" style="margin-top:14px">${w.steps.map((s) => `<li>${esc(s)}</li>`).join("")}</ol>
+    <p class="muted" style="font-size:.85rem">Warm up first, drink water, and stop if anything hurts. 💛</p>
+    <label class="field"><span>Minutes you did</span><input class="input" id="wMin" type="number" value="${w.min}" style="max-width:140px"></label>
+    <button class="btn block lg" id="wDone">I did it! 🎉</button>`, (m, close) => {
+    m.querySelector("#wDone").onclick = () => {
+      const min = +m.querySelector("#wMin").value || w.min;
+      getLog(viewDate || todayKey()).exercise.push({ id: uid(), name: w.name, emoji: w.emoji, min, kcal: kcalBurned(w.met, min, kg) });
+      save(); close(); toast("Amazing work! 💪"); route();
+    };
+  });
+}
+
+function openActivity() {
+  const mets = { walking: 3.5, running: 8, strength: 4.5, yoga: 2.8, dance: 5, cycling: 6.5, swimming: 7, hiit: 8, sports: 7 };
+  modal(`<h2>Log activity</h2>
+    <label class="field"><span>What did you do?</span><select class="input" id="aType">${EXERCISE_TYPES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select></label>
+    <label class="field"><span>Minutes</span><input class="input" id="aMin" type="number" value="30" style="max-width:140px"></label>
+    <button class="btn block lg" id="aSave">Save 💪</button>`, (m, close) => {
+    m.querySelector("#aSave").onclick = () => {
+      const type = m.querySelector("#aType").value, min = +m.querySelector("#aMin").value || 0;
+      if (min <= 0) return toast("Add the minutes");
+      const lbl = EXERCISE_TYPES.find((x) => x[0] === type)[1];
+      getLog(viewDate || todayKey()).exercise.push({ id: uid(), name: lbl.replace(/^\S+\s/, ""), emoji: lbl.split(" ")[0], min, kcal: kcalBurned(mets[type], min, P().weight) });
+      save(); close(); toast("Logged! 🎉"); route();
+    };
+  });
+}
+
+// ---------- COACH (AI chat)
+function renderCoach() {
+  const hasKey = !!D.settings.ai.key;
+  const prompts = ["What should I eat for dinner tonight?", "I'm craving sweets 😩 help!", "Make me a 3-day meal plan", "Plan a workout for today", "How am I doing today?", "Healthier version of my favourite food?"];
+  shell("Coach Nib", "Your AI health buddy", `
+    ${hasKey ? "" : aiConnectCard("Coach Nib needs the AI helper to chat with you.")}
+    <div class="chat" id="chat">
+      <div class="msg bot">${md(`Hi ${P().nickname || D.name}! I'm Nib 🍑 Ask me anything about food, cravings, recipes, workouts or your day. I know your goals, so my tips are made for **you**.`)}</div>
+      ${D.chat.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">${m.role === "user" ? esc(m.content) : md(m.content)}</div>`).join("")}
+      ${ui.chatBusy ? `<div class="msg bot"><div class="spinner" style="width:22px;height:22px;border-width:3px;margin:2px"></div></div>` : ""}
+    </div>
+    ${D.chat.length ? "" : `<div class="chips" style="margin-bottom:14px">${prompts.map((p) => `<button class="chip sm" data-prompt="${esc(p)}">${esc(p)}</button>`).join("")}</div>`}
+    ${D.chat.length ? `<p class="center"><button class="btn plain small" id="clearChat">Clear chat</button></p>` : ""}
+    <form class="composer" id="composer"><input class="input" id="chatIn" placeholder="Message Nib…" autocomplete="off" value="${esc(ui.coachPrefill || "")}"><button class="btn" ${ui.chatBusy ? "disabled" : ""}>➤</button></form>
+    <div style="height:70px"></div>`);
+  ui.coachPrefill = "";
+  window.scrollTo(0, document.body.scrollHeight);
+  $$("[data-prompt]").forEach((b) => (b.onclick = () => sendChat(b.dataset.prompt)));
+  $("#clearChat")?.addEventListener("click", () => { D.chat = []; save(); renderCoach(); });
+  $("#composer").onsubmit = (e) => { e.preventDefault(); const v = $("#chatIn").value.trim(); if (v) sendChat(v); };
+}
+
+async function sendChat(text) {
+  if (ui.chatBusy) return;
+  if (!D.settings.ai.key) return connectAiPrompt();
+  D.chat.push({ role: "user", content: text });
+  ui.chatBusy = true; renderCoach();
+  const lg = getLog(), tot = dayTotals(lg);
+  const today = `Time now: ${new Date().toLocaleString()}. Eaten today: ${lg.entries.map((e) => e.name).join(", ") || "nothing yet"}.
+Totals: ${tracked().map((k) => `${NUTRIENTS[k].label} ${fmt(tot[k] || 0)}/${fmt(D.targets[k])}${unitOf(k)}`).join(", ")}; protein ${fmt(tot.protein)}g; fiber ${fmt(tot.fiber)}g; water ${lg.water}/${D.targets.water} glasses; exercise ${lg.exercise.reduce((s, x) => s + x.min, 0)} min.
+Today's schedule: ${(D.schedule[dayId()] || []).map((s) => `${s.time} ${s.title}`).join("; ")}.`;
+  try {
+    const reply = await ai.coach(D.settings, D.chat.map(({ role, content }) => ({ role, content })), profileSummary(D), today);
+    D.chat.push({ role: "assistant", content: reply || "Hmm, I got lost in thought 🤔 Try asking again?" });
+  } catch (err) { D.chat.pop(); aiError(err); }
+  D.chat = D.chat.slice(-40);
+  ui.chatBusy = false; save();
+  if (currentRoute() === "coach") renderCoach();
+}
+
+// ---------- AI connection
+function aiConnectCard(why) {
+  return `<div class="card" style="background:linear-gradient(135deg,var(--primary-soft),var(--surface))">
+    <h3>✨ Turn on the AI helper</h3>
+    <p class="muted">${why} It's free: sign in once with Pollinations (an independent AI service) and Nibble can use it for you.</p>
+    <button class="btn block" data-act="connectAi">Connect AI helper</button></div>`;
+}
+function connectAiPrompt() {
+  modal(`<h2>✨ Connect the AI helper</h2>
+    <p>Photo scanning, the AI chef and Coach Nib use <b>Pollinations</b> — a free, independent AI service running OpenAI's GPT models.</p>
+    <p class="muted">You'll sign in there (e.g. with GitHub), approve Nibble, and come right back. Your key stays encrypted in your Nibble account.</p>
+    <button class="btn block lg" data-act="connectAi">Connect with Pollinations</button>
+    <button class="btn plain block" data-close style="margin-top:6px">Not now</button>`);
+}
+function connectAi() { store.flush().then(() => (location.href = ai.connectUrl())); }
+function aiError(err) {
+  if (err.code === "auth") { D.settings.ai.key = ""; save(); connectAiPrompt(); }
+  toast(err.message, 3500);
+}
+
+// ---------- ME / settings
+function renderMe() {
+  const p = P(), t = D.targets, s = D.settings;
+  const lastW = D.weights[D.weights.length - 1];
+  const controllable = ["sugar", "kcal", "carbs", "sodium", "satFat", "fat", "caffeine", "alcohol", "treats"];
+  shell("Me", esc(store.email()), `
+    <section class="card hero">${mascot("happy")}<div><h2 style="margin:0">${esc(p.nickname || D.name)}</h2><small class="muted">${p.age} yrs · ${esc(optLabel("goal", p.goal))}</small>${p.why ? `<p style="margin:6px 0 0;font-style:italic">“${esc(p.why)}”</p>` : ""}</div></section>
+
+    <section class="card">
+      <h3>🎨 Look</h3>
+      <div class="tabs" style="margin:0">${[["auto", "✨ Auto"], ["light", "☀️ Day"], ["dark", "🌙 Night"]].map(([k, l]) => `<button class="${s.theme === k ? "on" : ""}" data-theme-set="${k}">${l}</button>`).join("")}</div>
+    </section>
+
+    <section class="card">
+      <h3>🎯 What I'm controlling</h3>
+      <div class="chips">${controllable.map((k) => `<button class="chip ${D.tracked.includes(k) ? "on" : ""}" data-track="${k}">${NUTRIENTS[k].emoji} ${NUTRIENTS[k].label}</button>`).join("")}</div>
+      <hr>
+      <h3>📏 My daily limits</h3>
+      <div class="grid2">${[...controllable.filter((k) => D.tracked.includes(k)), "protein", "fiber", "water"].filter((k) => !(s.gentle && k === "kcal")).map((k) => `<label class="field"><span>${k === "water" ? "💧 Water (glasses)" : `${NUTRIENTS[k].emoji} ${NUTRIENTS[k].label}${unitOf(k) ? ` (${unitOf(k)})` : ""}`}${["protein", "fiber", "water"].includes(k) ? " goal" : ""}</span><input class="input" type="number" min="0" step="any" data-target="${k}" value="${t[k]}"></label>`).join("")}</div>
+      <button class="btn ghost small" id="resetTargets">↻ Use recommended</button>
+      <p class="muted" style="font-size:.8rem;margin-top:8px">Recommended limits are based on your answers and general health guidelines (WHO / dietary guidelines). If your doctor gave you numbers, use theirs.</p>
+    </section>
+
+    <section class="card">
+      <h3>⚖️ Weight</h3>
+      ${lastW ? `<p>Latest: <b>${showWeight(lastW.kg)}</b> <small class="muted">(${lastW.date})</small>${p.goalWeight ? ` · goal ${showWeight(p.goalWeight)}` : ""}</p>` : ""}
+      ${D.weights.length > 1 ? weightSpark() : ""}
+      <div class="row"><input class="input" id="wIn" type="number" step="0.1" placeholder="${imperial() ? "lb" : "kg"}" style="max-width:140px"><button class="btn ghost" id="wAdd">Add</button></div>
+    </section>
+
+    <section class="card">
+      <h3>💗 Gentle mode</h3>
+      <label class="check"><input type="checkbox" id="gentle" ${s.gentle ? "checked" : ""}> Hide calorie numbers &amp; focus on positive habits</label>
+    </section>
+
+    <section class="card">
+      <h3>✨ AI helper</h3>
+      ${s.ai.key ? `<p>✅ Connected to <b>Pollinations</b> (OpenAI GPT model). Used for photo scans, recipes &amp; Coach Nib.</p><button class="btn danger small" id="aiOff">Disconnect</button>`
+        : `<p class="muted">Not connected. Connect a free Pollinations account to unlock photo scanning, the AI chef and Coach Nib.</p><button class="btn" data-act="connectAi">Connect with Pollinations</button>`}
+      <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Have an API key? Paste it</summary>
+        <div class="row" style="margin-top:8px"><input class="input" id="aiKey" type="password" placeholder="sk_…" autocomplete="off"><button class="btn ghost" id="aiSave">Save</button></div>
+        <small class="muted">Get one at enter.pollinations.ai. It's stored encrypted inside your account.</small></details>
+    </section>
+
+    <section class="card">
+      <h3>👤 Account</h3>
+      <div class="stack">
+        <button class="btn ghost block" id="redoQuiz">📝 Update my quiz answers</button>
+        <button class="btn ghost block" id="exportBtn">💾 Download a backup</button>
+        <button class="btn ghost block" id="pwBtn">🔑 Change password</button>
+        <button class="btn block" id="logout">Log out</button>
+        <button class="btn danger block" id="delAcc">Delete account</button>
+      </div>
+      <p class="muted" style="font-size:.8rem;margin-top:10px">🔒 Your data is encrypted (AES-256) on this device and can only be unlocked with your password. Use a backup file to move to another device.</p>
+    </section>
+
+    <p class="muted center" style="font-size:.78rem">Nibble 🍑 · Food data: built-in + <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> · AI: <a href="https://pollinations.ai" target="_blank" rel="noopener">Pollinations</a><br>Nibble offers general wellness guidance, not medical advice.</p>
+  `);
+
+  $$("[data-theme-set]").forEach((b) => (b.onclick = () => { s.theme = b.dataset.themeSet; applyTheme(s.theme); save(); renderMe(); }));
+  $$("[data-track]").forEach((b) => (b.onclick = () => {
+    const k = b.dataset.track;
+    D.tracked = D.tracked.includes(k) ? D.tracked.filter((x) => x !== k) : [...D.tracked, k];
+    save(); renderMe();
+  }));
+  $$("[data-target]").forEach((i) => (i.onchange = () => { D.targets[i.dataset.target] = Math.max(0, +i.value || 0); save(); toast("Updated"); }));
+  $("#resetTargets").onclick = () => { D.targets = computeTargets(p); save(); renderMe(); toast("Back to recommended"); };
+  $("#gentle").onchange = (e) => { s.gentle = e.target.checked; save(); };
+  $("#wAdd").onclick = () => {
+    let v = +$("#wIn").value; if (!v) return;
+    if (imperial()) v = Math.round((v / 2.20462) * 10) / 10;
+    D.weights = D.weights.filter((w) => w.date !== todayKey()); D.weights.push({ date: todayKey(), kg: v });
+    p.weight = v; D.targets.protein = computeTargets(p).protein;
+    save(); renderMe(); toast("Saved ⚖️");
+  };
+  $("#aiOff")?.addEventListener("click", () => { s.ai.key = ""; save(); renderMe(); });
+  $("#aiSave").onclick = () => { const k = $("#aiKey").value.trim(); if (!k) return; s.ai.key = k; save(); renderMe(); toast("AI key saved ✨"); };
+  $("#redoQuiz").onclick = () => renderQuizIntro(true);
+  $("#exportBtn").onclick = async () => {
+    const blob = new Blob([await store.exportBackup()], { type: "application/json" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `nibble-backup-${todayKey()}.json`; a.click();
+    toast("Backup downloaded (still encrypted 🔒)");
+  };
+  $("#pwBtn").onclick = () => modal(`<h2>Change password</h2>
+    <label class="field"><span>Current password</span><input class="input" type="password" id="pw0"></label>
+    <label class="field"><span>New password</span><input class="input" type="password" id="pw1" minlength="8"></label>
+    <button class="btn block" id="pwSave">Change</button>`, (m, close) => {
+    m.querySelector("#pwSave").onclick = async () => {
+      try { await store.changePassword(m.querySelector("#pw0").value, m.querySelector("#pw1").value); close(); toast("Password changed 🔑"); }
+      catch (e) { toast(e.message); }
+    };
+  });
+  $("#logout").onclick = () => { store.logOut(); D = null; viewDate = null; location.hash = ""; renderAuth("login"); };
+  $("#delAcc").onclick = async () => {
+    if (await confirmBox("Delete your account?", "This permanently erases your account and everything you logged on this device.", "Delete forever", true)) {
+      store.deleteAccount(); D = null; location.hash = ""; renderAuth("signup");
+    }
+  };
+}
+
+function weightSpark() {
+  const ws = D.weights.slice(-12), min = Math.min(...ws.map((w) => w.kg)), max = Math.max(...ws.map((w) => w.kg)), span = max - min || 1;
+  const pts = ws.map((w, i) => `${(i / (ws.length - 1)) * 300},${70 - ((w.kg - min) / span) * 60}`).join(" ");
+  return `<svg viewBox="0 0 300 80" style="width:100%;height:80px;margin-bottom:10px"><polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+boot();
