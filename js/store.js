@@ -178,3 +178,15 @@ export function importBackup(text) {
   localStorage.setItem(DATA_PREFIX + b.email, JSON.stringify(b.data));
   return b.email;
 }
+
+// Accounts saved in this browser (emails + names only), so the login screen can offer them
+export function accountsOnDevice() {
+  return Object.entries(users()).map(([email, r]) => ({ email, name: r.name || "" }));
+}
+
+// "Forgot password": data is encrypted with the password, so the only way forward is to erase that account here
+export function forgetAccount(email) {
+  const id = norm(email), u = users();
+  delete u[id]; saveUsers(u);
+  localStorage.removeItem(DATA_PREFIX + id);
+}

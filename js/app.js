@@ -97,9 +97,10 @@ function applyPendingKey() {
 }
 
 // ---------- auth screens
-function renderAuth(mode) {
+function renderAuth(mode, prefill = "") {
   document.body.classList.remove("has-nav");
   const signup = mode === "signup";
+  const known = store.accountsOnDevice();
   app.innerHTML = `
   <div class="auth fade-in">
     <div class="logo">${mascot("happy", "mascot-bob")}<h1 class="brand">Nibble</h1><p class="muted">Your gentle buddy for eating better &amp; feeling great</p></div>
@@ -107,18 +108,22 @@ function renderAuth(mode) {
       <div class="tabs"><button class="${signup ? "" : "on"}" data-mode="login">Log in</button><button class="${signup ? "on" : ""}" data-mode="signup">Create account</button></div>
       <form id="authForm" autocomplete="on">
         ${signup ? `<label class="field"><span>Name</span><input class="input" name="name" required autocomplete="given-name" placeholder="Your name"></label>` : ""}
-        <label class="field"><span>Email</span><input class="input" name="email" type="email" required autocomplete="email" placeholder="you@example.com"></label>
+        <label class="field"><span>Email</span><input class="input" name="email" type="email" required autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" value="${esc(prefill)}"></label>
+        ${!signup && known.length ? `<div class="chips" style="margin:-4px 0 10px"><small class="muted" style="width:100%">Accounts on this device:</small>${known.map((a) => `<button type="button" class="chip" data-acct="${esc(a.email)}">${esc(a.name || a.email)} · ${esc(a.email)}</button>`).join("")}</div>` : ""}
         <label class="field"><span>Password</span><input class="input" name="password" type="password" required minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="At least 8 characters"></label>
         ${signup ? `<label class="field"><span>Confirm password</span><input class="input" name="password2" type="password" required minlength="8" autocomplete="new-password"></label>` : ""}
         <label class="check" style="margin:4px 0 14px"><input type="checkbox" name="remember" checked> Keep me signed in on this device</label>
-        <p class="muted" id="authErr" style="color:var(--bad);min-height:1em"></p>
+        <div id="authErr" style="color:var(--bad);min-height:1em;margin:0 0 10px;font-weight:700;font-size:.92rem"></div>
         <button class="btn block lg" type="submit">${signup ? "Create my account ✨" : "Log in"}</button>
       </form>
     </div>
     <p class="muted center" style="font-size:.85rem">🔒 Your password is never stored, and everything you log is encrypted on your device with a key only your password can unlock.</p>
     <p class="center"><button class="btn plain small" id="restoreBtn">Restore from a backup file</button></p>
   </div>`;
-  $$("[data-mode]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.mode)));
+  const emailVal = () => $("#authForm [name=email]").value.trim();
+  $$("[data-mode]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.mode, emailVal())));
+  $$("[data-acct]").forEach((b) => (b.onclick = () => { $("#authForm [name=email]").value = b.dataset.acct; $("#authForm [name=password]").focus(); }));
+  const isPhoneApp = isInstalled() && isIOS();
   $("#restoreBtn").onclick = restoreBackup;
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -136,6 +141,20 @@ function renderAuth(mode) {
       afterLogin();
     } catch (ex) {
       err.textContent = ex.message; btn.disabled = false; btn.textContent = signup ? "Create my account ✨" : "Log in";
+      if (/No account found/.test(ex.message)) {
+        err.innerHTML = `${esc(ex.message)}<div class="card" style="margin:10px 0 0;color:var(--ink);font-weight:600;font-size:.88rem;background:var(--surface2)">
+          📱 Nibble keeps accounts <b>on this device only</b>. ${isIOS() ? `On iPhone, the Home Screen app and Safari each have their <b>own separate</b> storage — and deleting the Home Screen app erases what was in it. ${isPhoneApp ? "If you made your account in Safari, log in there." : "If you made your account in the Home Screen app, open Nibble from there."}` : "If you made it on another phone or browser, log in there."}
+          <br>Have a backup file? Tap <b>Restore from a backup file</b> below.
+          <button type="button" class="btn block" id="makeIt" style="margin-top:10px">Create an account with this email ✨</button></div>`;
+        $("#makeIt").onclick = () => renderAuth("signup", emailVal());
+      } else if (/Wrong password/.test(ex.message)) {
+        err.innerHTML = `${esc(ex.message)} <button type="button" class="btn plain small" id="forgot">Forgot password?</button>`;
+        $("#forgot").onclick = async () => {
+          const ok = await confirmBox("Forgot your password?", "Your Nibble data is locked with your password, so nobody (not even us) can open it without it. You can erase this account on this device and start fresh with the same email. Have a backup file? You'll still need the old password for it.", "Erase & start fresh", true);
+          if (!ok) return;
+          const em = emailVal(); store.forgetAccount(em); toast("Old account erased — let's make a new one 🍓"); renderAuth("signup", em);
+        };
+      }
     }
   };
 }
