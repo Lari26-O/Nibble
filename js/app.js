@@ -2,6 +2,9 @@ import * as store from "./store.js";
 import { QUIZ, visibleQuestions, optLabel } from "./quiz.js";
 import { FOODS } from "./data/foods.js";
 import { RECIPES } from "./data/recipes.js";
+import { RECIPE_PHOTOS } from "./data/recipe-photos.js";
+RECIPES.forEach((r) => { if (RECIPE_PHOTOS[r.id]) r.photo = RECIPE_PHOTOS[r.id]; });
+RECIPES.find((r) => r.id === "r2").photoSearch = "Frittata";
 import { WORKOUTS, EXERCISE_TYPES } from "./data/workouts.js";
 import {
   NUTRIENTS, DAYS, DAY_NAMES, computeTargets, defaultTracked, verdict, healthScore, dayTotals, scaled, isTreat, fmt,
@@ -698,6 +701,11 @@ function foodRecipes() {
     }).join("")}</div>` : `<div class="card"><div class="empty"><div class="big">🥄</div>No recipes match — try the AI chef!</div></div>`}`;
   $$("[data-meal]").forEach((b) => (b.onclick = () => { ui.recipeMeal = b.dataset.meal; foodRecipes(); }));
   $("#fitsMe").onclick = () => { ui.fitsMe = !ui.fitsMe; foodRecipes(); };
+  // Recipes without a photo yet: look up a real one on Wikipedia (once per visit)
+  list.filter((r) => !recipePhoto(r) && !r.wikiTried && (r.photoSearch || r.ai)).slice(0, 4).forEach((r) => {
+    r.wikiTried = true;
+    findRealPhoto(r, r.photoSearch).then(() => { if (r.wiki && currentRoute() === "food" && ui.foodTab === "recipes" && !document.querySelector(".modal")) foodRecipes(); });
+  });
   $("#rpFile").onchange = async (e) => {
     const f = e.target.files[0]; if (!f) return;
     try { ui.rpImg = await resizeImage(f, 768); ui.rpDesc = $("#rpDesc").value; foodRecipes(); } catch (err) { toast(err.message); }

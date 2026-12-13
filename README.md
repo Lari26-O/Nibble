@@ -26,3 +26,25 @@ It's a static site with no build step. Open it with any static server, e.g. `pyt
 Accounts and data live in the browser on the user's device, encrypted. Use **Me → Download a backup** to move to another device.
 
 *Nibble offers general wellness guidance, not medical advice.*
+
+## Photo credits
+
+Recipe photos are real photos from [Wikimedia Commons](https://commons.wikimedia.org), shown under their free licenses:
+
+- Berry Overnight Oats: [Kolforn](https://commons.wikimedia.org/wiki/File:-2019-02-07_Overnight_Oats,_Cromer.JPG) · CC BY-SA 4.0
+- Banana Pancakes (2 ingredients+): [PallaviKhale](https://commons.wikimedia.org/wiki/File:Banana_Pancakes_Pk021.jpg) · CC BY-SA 4.0
+- Rainbow Chicken Bowl: [Sharon Chen from Austin, United States](https://commons.wikimedia.org/wiki/File:Our_favorite_quinoa_bowl_with_beef_and_lamb_plus_a_spicy_chicken_wrap!_SO_GOOD!_-TasteVERTS_(29322059930).jpg) · CC BY 2.0
+- Crunchy Chickpea Wraps: [Jennifer from Vancouver, Canada](https://commons.wikimedia.org/wiki/File:Vegetable_and_Basil-Garlic_Hummus_Wrap_(4800115998).jpg) · CC BY 2.0
+- Tuna & White Bean Salad: [JIP](https://commons.wikimedia.org/wiki/File:Salad_with_beans_and_tuna.jpg) · CC BY-SA 4.0
+- Sheet-Pan Salmon & Veggies: [naotakem](https://commons.wikimedia.org/wiki/File:Pan_roasted_salmon,_lemon_roasted_Brussels_sprouts,_rice_with_vegetables,_and_tomatoes_%E3%82%B5%E3%83%BC%E3%83%A2%E3%83%B3%E3%81%AE%E3%83%AD%E3%83%BC%E3%82%B9%E3%83%88%E3%80%81%E8%8A%BD%E3%82%AD%E3%83%A3%E3%83%99%E3%83%84%E3%81%AE%E3%83%AC%E3%83%A2%E3%83%B3%E9%A2%A8%E5%91%B3%E3%83%AD%E3%83%BC%E3%82%B9%E3%83%88%E3%80%81%E3%81%B2%E3%81%98%E3%81%8D%E5%85%A5%E3%82%8A%E6%B7%B7%E3%81%9C%E5%BE%A1%E9%A3%AF(%E5%B8%82%E8%B2%A9%E5%93%81)%E3%80%81%E3%83%88%E3%83%9E%E3%83%88.jpg) · CC BY 2.0
+- Turkey Taco Lettuce Cups: [A Healthier Michigan from Detroit, United States](https://commons.wikimedia.org/wiki/File:Slow_Cooker_Asian_Chicken_Lettuce_Wraps_(36167537862).jpg) · CC BY-SA 2.0
+- Lentil & Veggie Curry: [Miansari66](https://commons.wikimedia.org/wiki/File:Lal_Masoor_Dal_and_Palak.JPG) · CC0
+- Better Homemade Pizza: [jeffreyw](https://commons.wikimedia.org/wiki/File:Pita_bread_pizza.jpg) · CC BY 2.0
+- Tofu Veggie Stir-Fry: [Andy Li](https://commons.wikimedia.org/wiki/File:Crispy_Tofu_-_Stir_Fry_by_CK_2025-04-06.jpg) · CC0
+- Frozen Yogurt Bark: [Oatmealover](https://commons.wikimedia.org/wiki/File:Yogurt_Bark.jpg) · CC BY-SA 4.0
+- Apple Peanut-Butter Sandwiches: [cogdogblog (Alan Levine)](https://commons.wikimedia.org/wiki/File:Apple_slices,_2013_(01).jpg) · CC BY 2.0
+- Crispy Chickpea Snack: [Physicistjedi](https://commons.wikimedia.org/wiki/File:Leblebi.jpg) · Public domain
+- Sparkling Fruit Soda: [Jon Sullivan](https://commons.wikimedia.org/wiki/File:Ice_water_with_lemon.jpg) · Public domain
+- Green Power Smoothie: [Joanna Slodownik from secaucus, nj, USA](https://commons.wikimedia.org/wiki/File:Green_smoothie.jpg) · CC BY 2.0
+- Baked Sweet Potato Fries: [JamesTheLaptop](https://commons.wikimedia.org/wiki/File:A_tray_of_sweet_potato_fries.jpg) · CC0
+- Chicken & Veggie Soup: [Cajsa Lilliehook from Portland](https://commons.wikimedia.org/wiki/File:Chicken_Vegetable_Soup_(8731954951).jpg) · CC BY-SA 2.0
