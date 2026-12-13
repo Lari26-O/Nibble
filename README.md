@@ -1,4 +1,4 @@
-# 🍑 Nibble
+# 🍓 Nibble
 
 **Your gentle buddy for eating better & feeling great.**
 Nibble helps you control what's bad for you — sugar, calories, salt, saturated fat, caffeine, alcohol or junk food — and helps you eat better, move more and stay healthy.

@@ -143,7 +143,7 @@ function renderQuizIntro(edit = false) {
   <div class="auth fade-in">
     <div class="logo">${mascot("wow", "mascot-bob")}</div>
     <div class="card center">
-      <h1>${edit ? "Update your answers" : `Hi ${esc(D.name)}! I'm Nib 🍑`}</h1>
+      <h1>${edit ? "Update your answers" : `Hi ${esc(D.name)}! I'm Nib 🍓`}</h1>
       <p>${edit ? "Change anything you like — your plan will update." : "Before we start, I'd love to get to know you so everything in Nibble fits <b>you</b>: what you want to control, your health, the food you love, your day and how you like to move."}</p>
       <p class="muted">About ${n} quick questions · ~5 minutes · you can skip optional ones</p>
       <button class="btn block lg" id="startQuiz">${edit ? "Let's go" : "Start the quiz 💫"}</button>
@@ -277,7 +277,7 @@ function finishQuiz() {
         <li class="item"><div class="em">💧</div><div class="body"><b>Water</b><small>${t.water} glasses</small></div></li>
       </ul>
       <p class="muted" style="font-size:.85rem;margin-top:10px">I also built your daily schedule and a weekly movement plan. You can change any of this in <b>Me</b>.</p>
-      <button class="btn block lg" id="goToday">${wasEdit ? "Back to Nibble" : "Let's start! 🍑"}</button>
+      <button class="btn block lg" id="goToday">${wasEdit ? "Back to Nibble" : "Let's start! 🍓"}</button>
     </div>
   </div>`;
   $("#goToday").onclick = () => { location.hash = "#/today"; route(); };
@@ -957,7 +957,7 @@ function renderCoach() {
   shell("Coach Nib", "Your AI health buddy", `
     ${hasKey ? "" : aiConnectCard("Coach Nib needs the AI helper to chat with you.")}
     <div class="chat" id="chat">
-      <div class="msg bot">${md(`Hi ${P().nickname || D.name}! I'm Nib 🍑 Ask me anything about food, cravings, recipes, workouts or your day. I know your goals, so my tips are made for **you**.`)}</div>
+      <div class="msg bot">${md(`Hi ${P().nickname || D.name}! I'm Nib 🍓 Ask me anything about food, cravings, recipes, workouts or your day. I know your goals, so my tips are made for **you**.`)}</div>
       ${D.chat.map((m) => `<div class="msg ${m.role === "user" ? "user" : "bot"}">${m.role === "user" ? esc(m.content) : md(m.content)}</div>`).join("")}
       ${ui.chatBusy ? `<div class="msg bot"><div class="spinner" style="width:22px;height:22px;border-width:3px;margin:2px"></div></div>` : ""}
     </div>
@@ -1066,7 +1066,7 @@ function renderMe() {
       <p class="muted" style="font-size:.8rem;margin-top:10px">🔒 Your data is encrypted (AES-256) on this device and can only be unlocked with your password. Use a backup file to move to another device.</p>
     </section>
 
-    <p class="muted center" style="font-size:.78rem">Nibble 🍑 · Food data: built-in + <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> · AI: <a href="https://pollinations.ai" target="_blank" rel="noopener">Pollinations</a><br>Nibble offers general wellness guidance, not medical advice.</p>
+    <p class="muted center" style="font-size:.78rem">Nibble 🍓 · Food data: built-in + <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> · AI: <a href="https://pollinations.ai" target="_blank" rel="noopener">Pollinations</a><br>Nibble offers general wellness guidance, not medical advice.</p>
   `);
 
   $$("[data-theme-set]").forEach((b) => (b.onclick = () => { s.theme = b.dataset.themeSet; applyTheme(s.theme); save(); renderMe(); }));
