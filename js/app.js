@@ -10,6 +10,7 @@ import {
 import * as ai from "./ai.js";
 import { searchOFF, barcodeOFF } from "./off.js";
 import { $, $$, esc, toast, modal, confirmBox, ring, mascot, md, resizeImage } from "./ui.js";
+import { recipeArt } from "./art.js";
 
 const app = $("#app");
 let D = null; // decrypted user data
@@ -24,7 +25,11 @@ const keyToDate = (k) => { const [y, m, d] = k.split("-").map(Number); return ne
 const dayId = (d = new Date()) => DAYS[(d.getDay() + 6) % 7];
 const nowMin = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 const toMin = (t) => { const [h, m] = (t || "0:0").split(":").map(Number); return h * 60 + m; };
-const getLog = (k = todayKey()) => (D.logs[k] ||= { entries: [], water: 0, exercise: [] });
+const getLog = (k = todayKey()) => (D.logs[k] ||= { entries: [], water: 0, exercise: [], drinks: [] });
+const waterOf = (lg) => (lg?.water || 0) * 250 + (lg?.drinks || []).reduce((s, d) => s + d.ml, 0);
+const waterGoal = () => D.targets.waterMl || (D.targets.water || 8) * 250;
+const ozOf = (ml) => Math.round(ml / 29.57);
+const mlLabel = (ml) => (imperial() ? `${ozOf(ml)} oz` : ml >= 1000 ? `${Math.round(ml / 100) / 10} L` : `${Math.round(ml)} ml`);
 const P = () => D.profile;
 const tracked = () => D.tracked.filter((k) => !(D.settings.gentle && k === "kcal"));
 const imperial = () => D.settings.units === "imperial";
@@ -184,7 +189,7 @@ function renderQuestion() {
 
   const auto = q.type === "single" || q.type === "scale";
   app.innerHTML = `
-  <div class="quiz-top"><button class="icon-btn" id="qBack" aria-label="Back">←</button><div class="bar"><i style="width:${pct}%;background:var(--primary)"></i></div><small><b>${quiz.i + 1}</b>/${qs.length}</small></div>
+  <div class="quiz-top"><button class="icon-btn" id="qBack" aria-label="Back">←</button>${quiz.single ? `<b style="flex:1">Edit your answer</b>` : `<div class="bar"><i style="width:${pct}%;background:var(--primary)"></i></div><small><b>${quiz.i + 1}</b>/${qs.length}</small>`}</div>
   <div class="slide-in" style="min-height:58vh">
     <div class="quiz-sec">${esc(q.section)}</div>
     <h2 class="quiz-q">${esc(q.q)}</h2>
@@ -194,15 +199,18 @@ function renderQuestion() {
   </div>
   <div class="quiz-foot">
     ${q.optional ? `<button class="btn ghost" id="qSkip">Skip</button>` : ""}
-    <button class="btn block lg" id="qNext">${auto && v == null ? "Choose one ↑" : "Next →"}</button>
+    <button class="btn block lg" id="qNext">${quiz.single ? "Save ✓" : auto && v == null ? "Choose one ↑" : "Next →"}</button>
   </div>`;
 
-  $("#qBack").onclick = () => { if (quiz.i === 0) renderQuizIntro(quiz.edit); else { quiz.i--; renderQuestion(); } };
-  $("#qSkip")?.addEventListener("click", () => { delete a[q.id]; quiz.i++; renderQuestion(); });
+  $("#qBack").onclick = () => {
+    if (quiz.single) { quiz = null; location.hash = "#/answers"; route(); return; }
+    if (quiz.i === 0) renderQuizIntro(quiz.edit); else { quiz.i--; renderQuestion(); }
+  };
+  $("#qSkip")?.addEventListener("click", () => { delete a[q.id]; advance(); });
   $$(".opt, .scale button").forEach((b) => (b.onclick = () => {
     a[q.id] = q.type === "scale" ? +b.dataset.val : b.dataset.val;
     $$(".opt, .scale button").forEach((x) => x.classList.toggle("on", x === b));
-    setTimeout(() => { quiz.i++; renderQuestion(); }, 180);
+    setTimeout(advance, 180);
   }));
   $$(".chip").forEach((b) => (b.onclick = () => {
     let cur = new Set(a[q.id] || []);
@@ -244,9 +252,14 @@ function renderQuestion() {
     } else if (q.type === "multi") {
       if (!(a[q.id] || []).length && !q.optional) return (err.textContent = "Pick at least one 💛");
     } else if (a[q.id] == null && !q.optional) return (err.textContent = "Pick one to continue 💛");
-    quiz.i++;
-    renderQuestion();
+    advance();
   };
+}
+
+function advance() {
+  if (quiz.single) return finishSingle();
+  quiz.i++;
+  renderQuestion();
 }
 
 function finishQuiz() {
@@ -274,7 +287,7 @@ function finishQuiz() {
         ${tracked().map((k) => `<li class="item"><div class="em">${NUTRIENTS[k].emoji}</div><div class="body"><b>${NUTRIENTS[k].label}</b><small>${k === "treats" ? `${t.treats} treat${t.treats > 1 ? "s" : ""} a day` : `Up to ${fmt(t[k])} ${unitOf(k)} a day`}</small></div></li>`).join("")}
         <li class="item"><div class="em">💪</div><div class="body"><b>Protein</b><small>Aim for ${t.protein} g</small></div></li>
         <li class="item"><div class="em">🌾</div><div class="body"><b>Fiber</b><small>Aim for ${t.fiber} g</small></div></li>
-        <li class="item"><div class="em">💧</div><div class="body"><b>Water</b><small>${t.water} glasses</small></div></li>
+        <li class="item"><div class="em">💧</div><div class="body"><b>Water</b><small>${mlLabel(t.waterMl || t.water * 250)} a day</small></div></li>
       </ul>
       <p class="muted" style="font-size:.85rem;margin-top:10px">I also built your daily schedule and a weekly movement plan. You can change any of this in <b>Me</b>.</p>
       <button class="btn block lg" id="goToday">${wasEdit ? "Back to Nibble" : "Let's start! 🍓"}</button>
@@ -308,7 +321,8 @@ function route() {
   if (!D.onboarded) return renderQuizIntro();
   const r = currentRoute();
   window.scrollTo(0, 0);
-  ({ today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe }[r] || renderToday)();
+  quiz = null;
+  ({ today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe, answers: renderAnswers }[r] || renderToday)();
 }
 
 // global click actions
@@ -320,7 +334,9 @@ document.addEventListener("click", (e) => {
 });
 const ACTIONS = {
   theme: toggleTheme,
-  water: (el) => { const lg = getLog(viewDate || todayKey()); const n = +el.dataset.n; lg.water = lg.water === n ? n - 1 : n; save(); renderToday(); },
+  water: (el) => openWater(el.dataset.bottle),
+  quickWater: (el) => { addDrink(+el.dataset.ml, el.dataset.label, "🥛"); renderToday(); },
+  delDrink: (el) => { const lg = getLog(viewDate || todayKey()); lg.drinks = (lg.drinks || []).filter((d) => d.id !== el.dataset.id); save(); renderToday(); },
   delEntry: async (el) => {
     const lg = getLog(viewDate || todayKey());
     lg.entries = lg.entries.filter((x) => x.id !== el.dataset.id); save(); renderToday(); toast("Removed");
@@ -394,10 +410,7 @@ function renderToday() {
     ${meals || `<div class="empty"><div class="big">🍽️</div>Nothing logged yet.<br><button class="btn small" style="margin-top:10px" data-act="logFood">Log your first bite</button></div>`}
   </section>
 
-  <section class="card">
-    <div class="card-head"><h3>💧 Water</h3><small><b>${lg.water}</b> / ${t.water} glasses</small></div>
-    <div class="cups">${Array.from({ length: Math.max(t.water, lg.water + 1) }, (_, i) => `<button class="cup ${i < lg.water ? "full" : ""}" data-act="water" data-n="${i + 1}" aria-label="Glass ${i + 1}"></button>`).join("")}</div>
-  </section>
+  ${waterCard(lg)}
 
   <section class="card">
     <div class="card-head"><h3>🌱 Good stuff</h3></div>
@@ -520,6 +533,11 @@ function openFood(food, opts = {}) {
 }
 
 function logEntry(food, qty, meal, key = todayKey(), extra = {}) {
+  if ((food.tags || []).includes("water")) {
+    const ml = +((food.serving || "").match(/(\d+)\s*ml/) || [0, 250])[1];
+    addDrink(Math.round(ml * qty), food.name, food.emoji, key);
+    return;
+  }
   getLog(key).entries.push({
     id: uid(), name: food.name, emoji: food.emoji, serving: food.serving, qty, meal, time: Date.now(),
     n: scaled(food.n, qty), treat: isTreat(food), tags: food.tags, foodId: food.id, image: food.image, ...extra,
@@ -645,11 +663,12 @@ function foodRecipes() {
     </div>
     <div class="chips" style="margin-bottom:12px">${meals.map(([m, l]) => `<button class="chip sm ${ui.recipeMeal === m ? "on" : ""}" data-meal="${m}">${l}</button>`).join("")}
       <button class="chip sm ${ui.fitsMe ? "on" : ""}" id="fitsMe">✓ Fits my diet</button></div>
-    <div class="card"><ul class="list">${list.map((r) => {
-      const fits = r.time <= maxTime + 10;
-      return `<li class="item click" data-act="recipe" data-id="${r.id}"><div class="em">${r.emoji}</div><div class="body"><b>${esc(r.name)}</b>
-        <small>⏱ ${r.time} min${fits ? "" : " (longer than you like)"} · ${D.settings.gentle ? "" : `${Math.round(r.n.kcal)} kcal · `}${fmt(r.n.sugar)} g sugar${r.ai ? " · ✨ yours" : ""}</small></div><div class="grade ${healthScore({ n: r.n, tags: [] }).grade}">${healthScore({ n: r.n, tags: [] }).grade}</div></li>`;
-    }).join("") || `<div class="empty"><div class="big">🥄</div>No recipes match — try the AI chef!</div>`}</ul></div>`;
+    ${list.length ? `<div class="rgrid">${list.map((r) => {
+      const fits = r.time <= maxTime + 10, g = healthScore({ n: r.n, tags: [] }).grade;
+      return `<div class="rcard" data-act="recipe" data-id="${r.id}" role="button" tabindex="0">${recipeArt(r, { size: "card", photo: D.recipeImages?.[r.id] })}
+        <div class="info"><div class="row" style="align-items:flex-start"><b style="flex:1">${esc(r.name)}</b><div class="grade ${g}" style="width:24px;height:24px;font-size:.75rem">${g}</div></div>
+        <small class="muted">⏱ ${r.time} min${fits ? "" : " ⚠️"} · ${D.settings.gentle ? "" : `${Math.round(r.n.kcal)} kcal · `}${fmt(r.n.sugar)} g sugar${r.ai ? " · ✨ yours" : ""}</small></div></div>`;
+    }).join("")}</div>` : `<div class="card"><div class="empty"><div class="big">🥄</div>No recipes match — try the AI chef!</div></div>`}`;
   $$("[data-meal]").forEach((b) => (b.onclick = () => { ui.recipeMeal = b.dataset.meal; foodRecipes(); }));
   $("#fitsMe").onclick = () => { ui.fitsMe = !ui.fitsMe; foodRecipes(); };
   $("#recipeBtn").onclick = async (e) => {
@@ -660,6 +679,7 @@ function foodRecipes() {
       const r = await ai.makeRecipe(D.settings, req, profileSummary(D));
       const recipe = { id: "ai" + uid(), name: r.name, emoji: r.emoji || "🍽️", time: +r.time || 20, serves: +r.serves || 1, meal: r.meal || "dinner", tags: [], ingredients: r.ingredients || [], steps: r.steps || [], n: normN(r.n), why: r.why, ai: true };
       openRecipe(recipe, true);
+      makeRecipePhoto(recipe, true);
     } catch (err) { aiError(err); }
     e.target.disabled = false; e.target.textContent = "Create recipe 👩‍🍳";
   };
@@ -671,7 +691,9 @@ function openRecipe(r, unsaved = false) {
   const asFood = { id: r.id, name: r.name, emoji: r.emoji, serving: "1 serving", n: r.n, tags: r.tags };
   const v = verdict(asFood, 1, P(), D.targets, tracked(), dayTotals(getLog(viewDate || todayKey())));
   modal(`
-    <div class="row"><span style="font-size:2.4rem">${r.emoji}</span><div style="flex:1"><h2 style="margin:0">${esc(r.name)}</h2><small class="muted">⏱ ${r.time} min · serves ${r.serves}</small></div></div>
+    <div style="position:relative" id="rHero">${recipeArt(r, { photo: D.recipeImages?.[r.id] })}
+      <button class="btn small photo-btn" id="rPhoto" style="${D.recipeImages?.[r.id] ? "opacity:.85" : ""}">✨ ${D.recipeImages?.[r.id] ? "New photo" : "Make a photo"}</button></div>
+    <div class="row"><div style="flex:1"><h2 style="margin:0">${r.emoji} ${esc(r.name)}</h2><small class="muted">⏱ ${r.time} min · serves ${r.serves}</small></div></div>
     ${r.why ? `<p class="bubble-say" style="margin-top:12px">${esc(r.why)}</p>` : ""}
     <div class="verdict ${v.key}"><h3>${v.emoji} ${v.title}</h3>${v.reasons.length ? `<ul>${v.reasons.map((x) => `<li>${x.icon} ${esc(x.text)}</li>`).join("")}</ul>` : ""}</div>
     <div class="nutri">${["kcal", "sugar", "carbs", "protein", "fiber", "sodium"].filter((k) => !(D.settings.gentle && k === "kcal")).map((k) => `<div><b>${fmt(r.n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
@@ -682,13 +704,14 @@ function openRecipe(r, unsaved = false) {
       ${r.ai ? `<button class="btn ghost" id="saveR">${saved ? "🗑 Remove" : "★ Save"}</button>` : ""}
       <button class="btn block" id="logR">Log a serving ✓</button>
     </div>`, (m, close) => {
+    m.querySelector("#rPhoto").onclick = () => makeRecipePhoto(r);
     m.querySelector("#logR").onclick = () => { logEntry(asFood, 1, mealNow(), viewDate || todayKey()); close(); toast("Logged! Enjoy 😋"); route(); };
     m.querySelector("#saveR")?.addEventListener("click", () => {
       if (saved) D.savedRecipes = D.savedRecipes.filter((x) => x.id !== r.id); else D.savedRecipes.unshift(r);
-      save(); close(); toast(saved ? "Removed" : "Saved to your recipes ★"); if (currentRoute() === "food") renderFood();
+      save(); close(); toast(saved ? "Removed" : "Saved to your recipes ★");
     });
     void unsaved;
-  });
+  }, () => { if (currentRoute() === "food" && ui.foodTab === "recipes") renderFood(); });
 }
 
 function foodMine() {
@@ -979,7 +1002,7 @@ async function sendChat(text) {
   ui.chatBusy = true; renderCoach();
   const lg = getLog(), tot = dayTotals(lg);
   const today = `Time now: ${new Date().toLocaleString()}. Eaten today: ${lg.entries.map((e) => e.name).join(", ") || "nothing yet"}.
-Totals: ${tracked().map((k) => `${NUTRIENTS[k].label} ${fmt(tot[k] || 0)}/${fmt(D.targets[k])}${unitOf(k)}`).join(", ")}; protein ${fmt(tot.protein)}g; fiber ${fmt(tot.fiber)}g; water ${lg.water}/${D.targets.water} glasses; exercise ${lg.exercise.reduce((s, x) => s + x.min, 0)} min.
+Totals: ${tracked().map((k) => `${NUTRIENTS[k].label} ${fmt(tot[k] || 0)}/${fmt(D.targets[k])}${unitOf(k)}`).join(", ")}; protein ${fmt(tot.protein)}g; fiber ${fmt(tot.fiber)}g; water ${waterOf(lg)}/${waterGoal()} ml; exercise ${lg.exercise.reduce((s, x) => s + x.min, 0)} min.
 Today's schedule: ${(D.schedule[dayId()] || []).map((s) => `${s.time} ${s.title}`).join("; ")}.`;
   try {
     const reply = await ai.coach(D.settings, D.chat.map(({ role, content }) => ({ role, content })), profileSummary(D), today);
@@ -1028,7 +1051,7 @@ function renderMe() {
       <div class="chips">${controllable.map((k) => `<button class="chip ${D.tracked.includes(k) ? "on" : ""}" data-track="${k}">${NUTRIENTS[k].emoji} ${NUTRIENTS[k].label}</button>`).join("")}</div>
       <hr>
       <h3>📏 My daily limits</h3>
-      <div class="grid2">${[...controllable.filter((k) => D.tracked.includes(k)), "protein", "fiber", "water"].filter((k) => !(s.gentle && k === "kcal")).map((k) => `<label class="field"><span>${k === "water" ? "💧 Water (glasses)" : `${NUTRIENTS[k].emoji} ${NUTRIENTS[k].label}${unitOf(k) ? ` (${unitOf(k)})` : ""}`}${["protein", "fiber", "water"].includes(k) ? " goal" : ""}</span><input class="input" type="number" min="0" step="any" data-target="${k}" value="${t[k]}"></label>`).join("")}</div>
+      <div class="grid2">${[...controllable.filter((k) => D.tracked.includes(k)), "protein", "fiber", "waterMl"].filter((k) => !(s.gentle && k === "kcal")).map((k) => `<label class="field"><span>${k === "waterMl" ? "💧 Water (ml)" : `${NUTRIENTS[k].emoji} ${NUTRIENTS[k].label}${unitOf(k) ? ` (${unitOf(k)})` : ""}`}${["protein", "fiber", "waterMl"].includes(k) ? " goal" : ""}</span><input class="input" type="number" min="0" step="any" data-target="${k}" value="${k === "waterMl" ? waterGoal() : t[k]}"></label>`).join("")}</div>
       <button class="btn ghost small" id="resetTargets">↻ Use recommended</button>
       <p class="muted" style="font-size:.8rem;margin-top:8px">Recommended limits are based on your answers and general health guidelines (WHO / dietary guidelines). If your doctor gave you numbers, use theirs.</p>
     </section>
@@ -1057,7 +1080,7 @@ function renderMe() {
     <section class="card">
       <h3>👤 Account</h3>
       <div class="stack">
-        <button class="btn ghost block" id="redoQuiz">📝 Update my quiz answers</button>
+        <a class="btn ghost block" href="#/answers">📝 See &amp; change my quiz answers</a>
         <button class="btn ghost block" id="exportBtn">💾 Download a backup</button>
         <button class="btn ghost block" id="pwBtn">🔑 Change password</button>
         <button class="btn block" id="logout">Log out</button>
@@ -1087,7 +1110,6 @@ function renderMe() {
   };
   $("#aiOff")?.addEventListener("click", () => { s.ai.key = ""; save(); renderMe(); });
   $("#aiSave").onclick = () => { const k = $("#aiKey").value.trim(); if (!k) return; s.ai.key = k; save(); renderMe(); toast("AI key saved ✨"); };
-  $("#redoQuiz").onclick = () => renderQuizIntro(true);
   $("#exportBtn").onclick = async () => {
     const blob = new Blob([await store.exportBackup()], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `nibble-backup-${todayKey()}.json`; a.click();
@@ -1117,3 +1139,238 @@ function weightSpark() {
 }
 
 boot();
+
+// ---------- My quiz answers (change any one answer)
+const SCHEDULE_IDS = ["wake", "bed", "busyStart", "busyEnd", "busyDays", "occupation", "breakfast", "snacks", "exerciseDays", "exerciseTime"];
+
+function fmtAnswer(q, v) {
+  if (v == null || v === "" || (Array.isArray(v) && !v.length)) return null;
+  if (q.type === "single") return optLabel(q.id, v);
+  if (q.type === "multi") return v.map((x) => optLabel(q.id, x)).join(", ");
+  if (q.type === "height") return imperial() ? `${Math.floor(v / 2.54 / 12)} ft ${Math.round((v / 2.54) % 12)} in` : `${v} cm`;
+  if (q.type === "weight") return showWeight(v);
+  if (q.type === "scale") return `${v} / 5`;
+  if (q.type === "number") return `${v} ${q.unit || ""}`;
+  return String(v);
+}
+
+function renderAnswers() {
+  const p = P();
+  const qs = visibleQuestions(p);
+  const sections = [...new Set(qs.map((q) => q.section))];
+  shell("My answers", "Tap any answer to change it", `
+    <div class="card soft"><p style="margin:0">Changed something? Update it here — your limits, plan and tips will adjust to match. 💛</p></div>
+    ${sections.map((sec) => `<section class="card"><h3>${esc(sec)}</h3>
+      ${qs.filter((q) => q.section === sec).map((q) => {
+        const val = fmtAnswer(q, p[q.id]);
+        return `<div class="ans" data-edit="${q.id}"><div class="q"><b>${esc(q.q)}</b><small class="${val ? "v" : "muted"}">${val ? esc(val) : "Not answered"}</small></div><span class="muted">✏️</span></div>`;
+      }).join("")}</section>`).join("")}
+    <button class="btn ghost block" id="retake">Retake the whole quiz</button>
+    <p class="center"><a class="btn plain small" href="#/me">← Back to Me</a></p>`);
+  $$("[data-edit]").forEach((el) => (el.onclick = () => {
+    const a = structuredClone(P());
+    a.units ||= D.settings.units || "metric";
+    quiz = { a, single: el.dataset.edit, edit: true, i: visibleQuestions(a).findIndex((q) => q.id === el.dataset.edit) };
+    document.body.classList.remove("has-nav");
+    renderQuestion();
+  }));
+  $("#retake").onclick = () => renderQuizIntro(true);
+}
+
+async function finishSingle() {
+  const id = quiz.single, p = quiz.a;
+  quiz = null;
+  D.profile = p;
+  if (id === "nickname") D.name = p.nickname || D.name;
+  if (id === "units") D.settings.units = p.units;
+  if (id === "edHistory") D.settings.gentle = p.edHistory === "yes";
+  D.targets = computeTargets(p);
+  if (["control", "conditions"].includes(id)) D.tracked = defaultTracked(p);
+  save();
+  location.hash = "#/answers";
+  route();
+  toast("Saved! Your limits were updated ✨");
+  if (SCHEDULE_IDS.includes(id) && await confirmBox("Update your schedule too?", "This rebuilds your weekly schedule from your answers (your own edits to the schedule will be replaced).", "Update schedule")) {
+    D.schedule = generateSchedule(p); save(); toast("Schedule updated 🗓️");
+  }
+}
+
+// ---------- WATER
+const GULP = { sip: 10, gulp: 25, big: 40 }; // rough ml per sip / normal gulp / big gulp
+const PRESETS = [
+  ["glass", "Glass", 250, "🥛"], ["mug", "Mug / cup", 350, "☕"], ["small", "Small bottle", 330, "🧴"], ["bottle", "Water bottle", 500, "🍶"],
+  ["big", "Big bottle", 750, "🍶"], ["liter", "1 L bottle", 1000, "🧴"], ["stanley40", "Stanley 40 oz", 1180, "🥤"], ["stanley30", "Stanley 30 oz", 887, "🥤"],
+  ["hydro32", "Hydro Flask 32 oz", 946, "🧊"], ["owala24", "Owala 24 oz", 710, "🫗"],
+];
+const allContainers = () => [...(D.bottles || []).map((b) => ({ ...b, mine: true })), ...PRESETS.map(([id, name, ml, emoji]) => ({ id, name, ml, emoji }))];
+const bottleIcon = (b) => (b.photo ? `<img src="${esc(b.photo)}" alt="">` : b.emoji || "🥤");
+
+function addDrink(ml, label, emoji = "💧", key = viewDate || todayKey()) {
+  if (!(ml > 0)) return;
+  const lg = getLog(key);
+  (lg.drinks ||= []).push({ id: uid(), ml: Math.round(ml), label, emoji, time: Date.now() });
+  save();
+  const goal = waterGoal(), now = waterOf(lg);
+  toast(now >= goal && now - ml < goal ? "🎉 Water goal reached! Amazing!" : `💧 +${mlLabel(ml)} · ${mlLabel(now)} today`);
+}
+
+function waterCard(lg) {
+  const have = waterOf(lg), goal = waterGoal(), pct = Math.min(100, (have / goal) * 100);
+  const mine = D.bottles || [];
+  return `<section class="card">
+    <div class="card-head"><h3>💧 Water</h3><button class="btn ghost small" data-act="water">＋ Log water</button></div>
+    <div class="water-top">
+      <div class="jug" aria-hidden="true"><i style="height:${pct}%"></i></div>
+      <div style="flex:1"><b style="font-size:1.5rem">${mlLabel(have)}</b><small class="muted"> / ${mlLabel(goal)}</small>
+        <div class="bar" style="margin:6px 0"><i style="width:${pct}%;background:var(--c-sky)"></i></div>
+        <small class="muted">${have >= goal ? "Goal reached — you're glowing! ✨" : `${mlLabel(goal - have)} to go`}</small></div>
+    </div>
+    <div class="bottle-chips" style="margin-top:12px">
+      <button class="bchip" data-act="quickWater" data-ml="250" data-label="Glass of water"><span class="bi">🥛</span>+ Glass</button>
+      ${mine.map((b) => `<button class="bchip" data-act="water" data-bottle="${b.id}"><span class="bi">${bottleIcon(b)}</span>${esc(b.name)}</button>`).join("")}
+      <button class="bchip" data-act="water" data-bottle="new"><span class="bi">＋</span>My bottle</button>
+    </div>
+    ${(lg.drinks || []).length ? `<ul class="list">${lg.drinks.slice().reverse().map((d) => `<li class="item"><div class="em">${d.emoji || "💧"}</div><div class="body"><b>${mlLabel(d.ml)}</b><small>${esc(d.label || "Water")} · ${new Date(d.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small></div><button class="btn plain small" data-act="delDrink" data-id="${d.id}" aria-label="Remove">✕</button></li>`).join("")}</ul>` : ""}
+  </section>`;
+}
+
+function openWater(bottleId) {
+  if (bottleId === "new") return editBottle(null, (b) => openWater(b.id));
+  const st = { bottle: allContainers().find((b) => b.id === bottleId) || null, mode: "gulps", gulps: { sip: 0, gulp: 0, big: 0 }, pct: 50, ml: null, before: null, after: null, wasFull: true, aiNote: "" };
+  modal("", (m, close) => {
+    const estimate = () => {
+      if (st.mode === "gulps") return st.gulps.sip * GULP.sip + st.gulps.gulp * GULP.gulp + st.gulps.big * GULP.big;
+      if (st.mode === "amount") return Math.round(((st.bottle?.ml || 500) * st.pct) / 100);
+      return st.ml ?? 0;
+    };
+    const draw = () => {
+      const b = st.bottle;
+      const est = estimate();
+      m.innerHTML = `<div class="grab"></div><h2>💧 How much did you drink?</h2>
+        <p class="muted" style="margin-bottom:6px">1. What did you drink from?</p>
+        <div class="bottle-chips">${allContainers().map((c) => `<button class="bchip ${b?.id === c.id ? "on" : ""}" data-b="${c.id}"><span class="bi">${bottleIcon(c)}</span>${esc(c.name)} <small class="muted">${mlLabel(c.ml)}</small></button>`).join("")}
+          <button class="bchip" data-b="new"><span class="bi">＋</span>Add my bottle</button></div>
+        ${b?.mine ? `<button class="btn plain small" id="editB">✏️ Edit ${esc(b.name)}</button>` : ""}
+        <p class="muted" style="margin:12px 0 6px">2. How much of it?</p>
+        <div class="tabs"><button class="${st.mode === "gulps" ? "on" : ""}" data-mode="gulps">👄 Gulps</button><button class="${st.mode === "amount" ? "on" : ""}" data-mode="amount">📏 Amount</button><button class="${st.mode === "photo" ? "on" : ""}" data-mode="photo">📸 Photo</button></div>
+        <div id="wBody">${waterModeBody(st)}</div>
+        <div class="estimate"><small class="muted">${st.mode === "photo" && st.ml == null ? "Add a photo to estimate" : "About"}</small><b>${mlLabel(est)}</b>
+          ${imperial() ? "" : `<small class="muted">≈ ${ozOf(est)} oz</small>`}${st.aiNote ? `<p style="margin:6px 0 0">${esc(st.aiNote)}</p>` : ""}</div>
+        <label class="field"><span>Adjust if you like (${imperial() ? "oz" : "ml"})</span><input class="input" id="wFinal" type="number" min="0" value="${imperial() ? ozOf(est) : est}"></label>
+        <button class="btn block lg" id="wLog" ${est > 0 || st.mode !== "photo" ? "" : ""}>Log it 💧</button>
+        <p class="muted center" style="font-size:.78rem;margin-top:8px">Estimates: sip ≈ ${GULP.sip} ml, gulp ≈ ${GULP.gulp} ml, big gulp ≈ ${GULP.big} ml.</p>`;
+      m.querySelectorAll("[data-b]").forEach((el) => (el.onclick = () => {
+        if (el.dataset.b === "new") { close(); return editBottle(null, (nb) => openWater(nb.id)); }
+        st.bottle = allContainers().find((c) => c.id === el.dataset.b); st.ml = null; st.aiNote = ""; draw();
+      }));
+      m.querySelector("#editB")?.addEventListener("click", () => { close(); editBottle(D.bottles.find((x) => x.id === b.id), (nb) => openWater(nb?.id)); });
+      m.querySelectorAll("[data-mode]").forEach((el) => (el.onclick = () => { st.mode = el.dataset.mode; draw(); }));
+      m.querySelectorAll("[data-g]").forEach((el) => (el.onclick = () => { const [k, d] = el.dataset.g.split(":"); st.gulps[k] = Math.max(0, st.gulps[k] + +d); draw(); }));
+      m.querySelectorAll("[data-pct]").forEach((el) => (el.onclick = () => { st.pct = +el.dataset.pct; draw(); }));
+      const rng = m.querySelector("#wPct");
+      if (rng) rng.oninput = () => { st.pct = +rng.value; m.querySelector("#pctLbl").textContent = `${st.pct}% · ${mlLabel(estimate())}`; m.querySelector(".estimate b").textContent = mlLabel(estimate()); m.querySelector("#wFinal").value = imperial() ? ozOf(estimate()) : estimate(); };
+      m.querySelector("#wasFull")?.addEventListener("change", (e) => { st.wasFull = e.target.checked; });
+      for (const which of ["before", "after"]) {
+        m.querySelector(`#ph_${which}`)?.addEventListener("change", async (e) => {
+          const f = e.target.files[0]; if (!f) return;
+          try { st[which] = await resizeImage(f, 640); st.ml = null; st.aiNote = ""; draw(); } catch (err) { toast(err.message); }
+        });
+      }
+      m.querySelector("#wEstimate")?.addEventListener("click", async (e) => {
+        if (!D.settings.ai.key) { close(); return connectAiPrompt(); }
+        e.target.disabled = true; e.target.textContent = "Looking at your bottle… 👀";
+        try {
+          const r = await ai.estimateWater(D.settings, { after: st.after, before: st.before, bottleMl: b?.ml, bottleName: b?.name, wasFull: !st.before && st.wasFull });
+          if (r.isContainer === false) { st.aiNote = "Hmm, I couldn't see a bottle or cup in that photo. Try again closer?"; st.ml = 0; }
+          else { st.ml = Math.max(0, Math.round(+r.mlDrunk || 0)); st.aiNote = r.note || `Looks like it went from ${Math.round(r.fillBeforePct)}% to ${Math.round(r.fillNowPct)}% full.`; }
+        } catch (err) { aiError(err); }
+        draw();
+      });
+      m.querySelector("#wLog").onclick = () => {
+        let ml = +m.querySelector("#wFinal").value || 0;
+        if (imperial()) ml = Math.round(ml * 29.57);
+        if (ml <= 0) return toast("How much? Add a few gulps 💧");
+        addDrink(ml, b ? b.name : "Water", b?.mine ? "🥤" : b?.emoji || "💧");
+        close(); if (currentRoute() === "today") renderToday();
+      };
+    };
+    draw();
+  });
+}
+
+function waterModeBody(st) {
+  const b = st.bottle;
+  if (st.mode === "gulps") {
+    const row = (k, label, emoji) => `<div class="gulp-row"><span style="font-size:1.4rem">${emoji}</span><span class="lbl">${label} <small class="muted">~${GULP[k]} ml</small></span>
+      <div class="qty"><button data-g="${k}:-1" aria-label="Less">−</button><b>${st.gulps[k]}</b><button data-g="${k}:1" aria-label="More">＋</button></div></div>`;
+    return `<div>${row("sip", "Little sips", "💧")}${row("gulp", "Normal gulps", "👄")}${row("big", "Big gulps", "😮‍💨")}</div>`;
+  }
+  if (st.mode === "amount") {
+    if (!b) return `<p class="muted">Pick what you drank from above ☝️</p>`;
+    return `<div class="chips" style="margin-bottom:10px">${[[25, "¼"], [50, "½"], [75, "¾"], [100, "All of it"]].map(([v, l]) => `<button class="chip sm ${st.pct === v ? "on" : ""}" data-pct="${v}">${l}</button>`).join("")}</div>
+      <input type="range" id="wPct" min="0" max="100" step="5" value="${st.pct}"><small class="muted" id="pctLbl">${st.pct}% · ${mlLabel(Math.round((b.ml * st.pct) / 100))}</small>`;
+  }
+  return `<p class="muted" style="margin-top:0">Snap your bottle and the AI estimates how much is gone${b ? "" : " (pick your bottle above for a better guess)"}.</p>
+    <div class="grid2">
+      ${photoSlot("before", "Before (optional)", st.before)}
+      ${photoSlot("after", "Now", st.after)}
+    </div>
+    ${st.before ? "" : `<label class="check" style="margin:10px 0"><input type="checkbox" id="wasFull" ${st.wasFull ? "checked" : ""}> It was full when I started</label>`}
+    <button class="btn ghost block" id="wEstimate" ${st.after ? "" : "disabled"}>✨ Estimate from photo${st.before ? "s" : ""}</button>`;
+}
+const photoSlot = (id, label, img) => `<label class="drop" style="padding:10px;min-height:120px;display:grid;place-items:center" for="ph_${id}">
+  ${img ? `<img src="${img}" alt="" style="max-height:110px;border-radius:12px">` : `<div><div style="font-size:1.8rem">📷</div><b style="font-size:.9rem">${label}</b></div>`}
+  <input type="file" id="ph_${id}" accept="image/*" capture="environment" class="sr"></label>`;
+
+function editBottle(b, after) {
+  const st = { name: b?.name || "", ml: b?.ml || 500, emoji: b?.emoji || "🥤", photo: b?.photo || null };
+  modal("", (m, close) => {
+    const draw = () => {
+      m.innerHTML = `<div class="grab"></div><h2>${b ? "Edit" : "Add"} my bottle</h2>
+        <label class="drop" for="bPhoto" style="padding:14px;margin-bottom:12px;display:block">${st.photo ? `<img src="${st.photo}" alt="" style="max-height:120px;border-radius:12px">` : `<div style="font-size:2rem">📸</div><b>Add a photo of it</b> <small class="muted">(optional)</small>`}
+          <input type="file" id="bPhoto" accept="image/*" capture="environment" class="sr"></label>
+        <p class="muted" style="margin:0 0 6px">Start from a common one:</p>
+        <div class="chips" style="margin-bottom:12px">${PRESETS.slice(2).map(([, n, ml, e]) => `<button class="chip sm" data-pre="${ml}" data-n="${esc(n)}" data-e="${e}">${e} ${esc(n)}</button>`).join("")}</div>
+        <label class="field"><span>Name</span><input class="input" id="bName" value="${esc(st.name)}" placeholder="e.g. My pink Stanley"></label>
+        <label class="field"><span>How much it holds when full</span><div class="row"><input class="input" id="bSize" type="number" min="50" value="${imperial() ? ozOf(st.ml) : st.ml}" style="max-width:140px"><span class="muted">${imperial() ? "oz" : "ml"}</span></div></label>
+        <div class="row" style="margin-top:8px">${b ? `<button class="btn danger" id="bDel">Delete</button>` : ""}<button class="btn block" id="bSave">Save bottle</button></div>`;
+      m.querySelector("#bPhoto").onchange = async (e) => { const f = e.target.files[0]; if (!f) return; st.name = m.querySelector("#bName").value; st.photo = await resizeImage(f, 200); draw(); };
+      m.querySelectorAll("[data-pre]").forEach((el) => (el.onclick = () => {
+        st.ml = +el.dataset.pre; st.emoji = el.dataset.e; st.name = m.querySelector("#bName").value || el.dataset.n; draw();
+      }));
+      m.querySelector("#bSave").onclick = () => {
+        const name = m.querySelector("#bName").value.trim() || "My bottle";
+        let ml = +m.querySelector("#bSize").value || 0; if (imperial()) ml = Math.round(ml * 29.57);
+        if (ml < 50) return toast("How much does it hold?");
+        D.bottles ||= [];
+        let saved = b ? D.bottles.find((x) => x.id === b.id) : null;
+        if (saved) Object.assign(saved, { name, ml, emoji: st.emoji, photo: st.photo });
+        else { saved = { id: "b" + uid(), name, ml, emoji: st.emoji, photo: st.photo }; D.bottles.push(saved); }
+        save(); close(); toast("Bottle saved 🥤"); after ? after(saved) : route();
+      };
+      m.querySelector("#bDel")?.addEventListener("click", () => { D.bottles = D.bottles.filter((x) => x.id !== b.id); save(); close(); route(); });
+    };
+    draw();
+  });
+}
+
+// ---------- Recipe photos (AI image, saved in the account)
+async function makeRecipePhoto(r, quiet = false) {
+  if (!D.settings.ai.key) { if (!quiet) connectAiPrompt(); return; }
+  const btn = $("#rPhoto");
+  if (btn) { btn.disabled = true; btn.textContent = "📸 Making a photo…"; }
+  try {
+    const prompt = `Appetizing overhead food photo of ${r.name}, homemade, made with ${(r.ingredients || []).slice(0, 5).join(", ")}. Bright natural light, pastel background, cute styling, no text`;
+    const blob = await ai.makeImage(D.settings, prompt);
+    const url = await resizeImage(blob, 520);
+    (D.recipeImages ||= {})[r.id] = url;
+    save();
+    const hero = $("#rHero .rart");
+    if (hero) hero.outerHTML = recipeArt(r, { photo: url });
+    if (currentRoute() === "food" && ui.foodTab === "recipes" && !document.querySelector(".modal")) renderFood();
+  } catch (err) { if (!quiet || err.code === "auth") aiError(err); }
+  const b2 = $("#rPhoto");
+  if (b2) { b2.disabled = false; b2.textContent = "✨ New photo"; }
+}
+
+window.addEventListener("nibble:quota", () => toast("Your phone's storage for Nibble is full — try deleting some photos 📸", 4000));

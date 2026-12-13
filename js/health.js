@@ -66,7 +66,8 @@ export function computeTargets(p) {
   const fiber = Math.round((kcal / 1000) * 14);
   const water = { sedentary: 8, light: 8, moderate: 9, active: 10, athlete: 12 }[p.activity] || 8;
 
-  return { kcal, sugar, carbs, fat, satFat, sodium, caffeine, alcohol, treats, protein, fiber, water, bmr: Math.round(bmr), tdee: Math.round(tdee) };
+  const waterMl = Math.round(Math.max(water * 250, w * 33) / 50) * 50;
+  return { kcal, sugar, carbs, fat, satFat, sodium, caffeine, alcohol, treats, protein, fiber, water, waterMl, bmr: Math.round(bmr), tdee: Math.round(tdee) };
 }
 
 export function defaultTracked(p) {
@@ -228,7 +229,7 @@ export function profileSummary(d) {
     `Name: ${p.nickname || d.name}. Age ${p.age}, sex ${p.sex}, height ${p.height} cm, weight ${p.weight} kg${p.goalWeight ? `, goal weight ${p.goalWeight} kg` : ""}.`,
     `Main goal: ${optLabel("goal", p.goal)}. Why: ${p.why || "n/a"}.`,
     `Tracking/limiting: ${d.tracked.map((k) => NUTRIENTS[k]?.label).join(", ")}.`,
-    `Daily targets: ${d.settings.gentle ? "" : `${t.kcal} kcal, `}sugar ≤${t.sugar} g, carbs ≤${t.carbs} g, sodium ≤${t.sodium} mg, sat fat ≤${t.satFat} g, caffeine ≤${t.caffeine} mg, alcohol ≤${t.alcohol} g, protein ≥${t.protein} g, fiber ≥${t.fiber} g, water ${t.water} glasses.`,
+    `Daily targets: ${d.settings.gentle ? "" : `${t.kcal} kcal, `}sugar ≤${t.sugar} g, carbs ≤${t.carbs} g, sodium ≤${t.sodium} mg, sat fat ≤${t.satFat} g, caffeine ≤${t.caffeine} mg, alcohol ≤${t.alcohol} g, protein ≥${t.protein} g, fiber ≥${t.fiber} g, water ${t.waterMl || t.water * 250} ml.`,
     `Health conditions: ${list("conditions")}. Allergies: ${list("allergies")}. Medication: ${p.meds || "n/a"}.`,
     `Diet style: ${optLabel("dietStyle", p.dietStyle)}. Loves cuisines: ${list("cuisines")}. Favourite foods: ${p.favFoods || "n/a"}. Dislikes: ${p.dislikes || "n/a"}. Proteins enjoyed: ${list("proteins")}.`,
     `Cooking skill: ${optLabel("cookSkill", p.cookSkill)}, time per meal ~${p.cookTime} min, budget ${p.budget}.`,

@@ -47,7 +47,7 @@ export function newData(name) {
     name, created: Date.now(), onboarded: false,
     profile: {}, targets: {}, tracked: [],
     logs: {}, schedule: {}, customFoods: [], favorites: [], savedRecipes: [],
-    chat: [], weights: [],
+    chat: [], weights: [], bottles: [], recipeImages: {},
     settings: { theme: "auto", gentle: false, units: "metric", ai: { key: "", model: "openai" } },
   };
 }
@@ -120,7 +120,8 @@ export async function flush() {
   const { key, data, email } = current;
   const blob = await encryptJSON(key, data);
   if (!users()[email]) return; // account was deleted meanwhile
-  localStorage.setItem(DATA_PREFIX + email, JSON.stringify(blob));
+  try { localStorage.setItem(DATA_PREFIX + email, JSON.stringify(blob)); }
+  catch { window.dispatchEvent(new CustomEvent("nibble:quota")); }
 }
 
 export function logOut() {

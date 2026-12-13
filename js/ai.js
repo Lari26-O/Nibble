@@ -7,7 +7,7 @@ export const PENDING_KEY = "nibble.pendingAiKey";
 
 export function connectUrl() {
   const redirect = location.origin + location.pathname;
-  const q = new URLSearchParams({ redirect_uri: redirect, redirect_url: redirect, scope: "usage", models: "text" });
+  const q = new URLSearchParams({ redirect_uri: redirect, redirect_url: redirect, scope: "usage", models: "text,image" });
   return `${AUTH}?${q}`;
 }
 
@@ -25,6 +25,13 @@ export class AiError extends Error {
   constructor(msg, code) { super(msg); this.code = code; }
 }
 
+function httpError(status) {
+  if (status === 401 || status === 403) return new AiError("Your AI connection expired or isn't valid. Please reconnect it in Me → AI helper.", "auth");
+  if (status === 402) return new AiError("Your Pollinations AI balance ran out. Top it up or do a free quest at enter.pollinations.ai, then try again.", "funds");
+  if (status === 429) return new AiError("The AI is a bit busy. Wait a few seconds and try again.", "rate");
+  return new AiError(`The AI had a problem (${status}). Try again in a moment.`, "http");
+}
+
 async function call(settings, messages, { json = false, maxTokens = 1200 } = {}) {
   const key = settings.ai?.key;
   if (!key) throw new AiError("Connect the AI helper first (Me → AI helper).", "nokey");
@@ -36,10 +43,7 @@ async function call(settings, messages, { json = false, maxTokens = 1200 } = {})
   } catch {
     throw new AiError("Couldn't reach the AI — check your internet connection.", "net");
   }
-  if (res.status === 401 || res.status === 403) throw new AiError("Your AI connection expired or isn't valid. Please reconnect it in Me → AI helper.", "auth");
-  if (res.status === 402) throw new AiError("Your Pollinations AI balance ran out. Top it up or do a free quest at enter.pollinations.ai, then try again.", "funds");
-  if (res.status === 429) throw new AiError("The AI is a bit busy. Wait a few seconds and try again.", "rate");
-  if (!res.ok) throw new AiError(`The AI had a problem (${res.status}). Try again in a moment.`, "http");
+  if (!res.ok) throw httpError(res.status);
   const data = await res.json();
   const text = data.choices?.[0]?.message?.content || "";
   if (!json) return text.trim();
@@ -87,4 +91,30 @@ ${summary}
 TODAY SO FAR:
 ${today}`;
   return call(settings, [{ role: "system", content: sys }, ...history.slice(-16)], { maxTokens: 900 });
+}
+
+// Food photo for a recipe. Returns a Blob (jpeg/png).
+export async function makeImage(settings, prompt) {
+  const key = settings.ai?.key;
+  if (!key) throw new AiError("Connect the AI helper first (Me → AI helper).", "nokey");
+  const q = new URLSearchParams({ model: "flux", width: "768", height: "512", nologo: "true", seed: String(Math.floor(Math.random() * 1e6)) });
+  let res;
+  try { res = await fetch(`https://gen.pollinations.ai/image/${encodeURIComponent(prompt)}?${q}`, { headers: { Authorization: `Bearer ${key}` } }); }
+  catch { throw new AiError("Couldn't reach the AI — check your internet connection.", "net"); }
+  if (!res.ok) throw httpError(res.status);
+  const blob = await res.blob();
+  if (!blob.type.startsWith("image/")) throw new AiError("The AI didn't send back a picture — try again.", "parse");
+  return blob;
+}
+
+// Estimate how much water was drunk from photos of a bottle.
+export async function estimateWater(settings, { after, before, bottleMl, bottleName, wasFull, note }) {
+  const sys = `You estimate how much water someone drank from a bottle/cup using photos. Look at the liquid level (fill %) carefully, considering the container's shape.
+Container: ${bottleName || "unknown"}${bottleMl ? `, holds about ${bottleMl} ml when full` : " (estimate its capacity)"}.
+${before ? "Photo 1 = BEFORE drinking, photo 2 = NOW (after)." : wasFull ? "The container was FULL before; the photo shows it NOW." : "The photo shows the container NOW."}
+Return ONLY JSON: {"isContainer":bool,"capacityMl":number,"fillBeforePct":number,"fillNowPct":number,"mlDrunk":number,"note":string}. "note" = one short friendly sentence. If you can't see a container, isContainer=false.`;
+  const content = [{ type: "text", text: note ? `User note: ${note}` : "Please estimate." }];
+  if (before) content.push({ type: "image_url", image_url: { url: before, detail: "low" } });
+  content.push({ type: "image_url", image_url: { url: after, detail: "low" } });
+  return call(settings, [{ role: "system", content: sys }, { role: "user", content }], { json: true, maxTokens: 300 });
 }

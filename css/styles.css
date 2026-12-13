@@ -233,3 +233,49 @@ textarea.input { min-height: 90px; resize: vertical; }
 hr { border: 0; border-top: 1px dashed var(--line); margin: 14px 0; }
 .recipe-steps { padding-left: 20px; } .recipe-steps li { margin-bottom: 6px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+/* Recipe pictures */
+.rart { position: relative; overflow: hidden; border-radius: var(--radius); }
+.rart img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.rart.hero { height: 200px; margin: -4px 0 14px; }
+.rart.thumb { width: 64px; height: 64px; border-radius: 16px; flex: none; }
+.rart.card { height: 130px; border-radius: var(--radius) var(--radius) 0 0; }
+.rart .plate { position: absolute; left: 50%; top: 52%; transform: translate(-50%, -50%); width: 58%; aspect-ratio: 1; max-width: 150px; border-radius: 50%;
+  background: radial-gradient(circle, #fff 55%, #f4eef0 56%, #fff 70%, #ece4e8 71%); box-shadow: 0 10px 24px rgba(80, 40, 60, .18); display: grid; place-items: center; }
+.rart.thumb .plate { width: 78%; box-shadow: 0 3px 8px rgba(80, 40, 60, .15); }
+.rart .plate span { font-size: 3.4rem; }
+.rart.thumb .plate span { font-size: 1.5rem; }
+.rart .ing { position: absolute; font-size: 1.9rem; filter: drop-shadow(0 3px 4px rgba(0,0,0,.12)); }
+.rgrid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.rcard { background: var(--surface); border-radius: var(--radius); box-shadow: var(--shadow); border: 1px solid var(--line); cursor: pointer; overflow: hidden; }
+.rcard .rart.card .plate span { font-size: 2.4rem; }
+.rcard .rart.card .plate { width: 62%; }
+.rcard .info { padding: 10px 12px 12px; }
+.rcard b { display: block; font-size: .95rem; line-height: 1.25; }
+.rcard small { display: block; margin-top: 3px; }
+.photo-btn { position: absolute; right: 10px; bottom: 10px; }
+
+/* Water */
+.water-top { display: flex; align-items: center; gap: 16px; }
+.jug { width: 70px; height: 96px; border: 4px solid var(--c-sky); border-radius: 14px 14px 22px 22px; position: relative; overflow: hidden; flex: none; background: var(--surface); }
+.jug::before { content: ""; position: absolute; top: -4px; left: 18px; right: 18px; height: 8px; background: var(--c-sky); border-radius: 0 0 6px 6px; }
+.jug i { position: absolute; left: 0; right: 0; bottom: 0; background: linear-gradient(#9fd6fb, #5eb4ee); transition: height .6s; }
+.bottle-chips { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 6px; }
+.bchip { display: flex; align-items: center; gap: 8px; border: 2px solid var(--line); background: var(--surface); border-radius: 16px; padding: 6px 12px 6px 6px; cursor: pointer; font-weight: 800; white-space: nowrap; flex: none; }
+.bchip .bi { width: 34px; height: 34px; border-radius: 10px; background: var(--surface2); display: grid; place-items: center; overflow: hidden; font-size: 1.2rem; }
+.bchip .bi img { width: 100%; height: 100%; object-fit: cover; }
+.bchip.on { border-color: var(--c-sky); background: color-mix(in srgb, var(--c-sky) 18%, var(--surface)); }
+.gulp-row { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); }
+.gulp-row:last-child { border: 0; }
+.gulp-row .lbl { flex: 1; font-weight: 700; }
+.estimate { text-align: center; background: color-mix(in srgb, var(--c-sky) 16%, var(--surface)); border-radius: var(--radius-sm); padding: 14px; margin: 12px 0; }
+.estimate b { font-size: 1.7rem; display: block; }
+input[type=range] { width: 100%; accent-color: var(--c-sky); }
+
+/* Answers list */
+.ans { display: flex; gap: 10px; align-items: center; padding: 11px 0; border-bottom: 1px dashed var(--line); cursor: pointer; }
+.ans:last-child { border: 0; }
+.ans .q { flex: 1; min-width: 0; }
+.ans .q small { display: block; font-weight: 400; }
+.ans .q b { display: block; font-size: .93rem; }
+.ans .v { color: var(--primary); font-weight: 800; font-size: .9rem; }
