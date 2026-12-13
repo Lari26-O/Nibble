@@ -63,12 +63,19 @@ function toggleTheme() {
 }
 
 // ---------- boot
+// Fade out the opening screen once the first page is drawn (shown at least ~0.9 s so it doesn't flicker)
+function hideSplash() {
+  const s = document.getElementById("splash"); if (!s) return;
+  setTimeout(() => { s.classList.add("bye"); setTimeout(() => s.remove(), 500); }, Math.max(0, 900 - performance.now()));
+}
+
 async function boot() {
   ai.captureKeyFromUrl();
   applyTheme();
   D = await store.resume();
   window.addEventListener("hashchange", route);
   if (D) afterLogin(); else renderAuth("login");
+  hideSplash();
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
 }
 
@@ -1581,7 +1588,8 @@ function updateBadge() {
   } catch { /* not supported */ }
 }
 
-boot();
+boot().catch((e) => { console.error(e); hideSplash(); });
+setTimeout(hideSplash, 8000); // safety net
 
 // ---------- Comments on food
 function noteEditor(note, feel) {
