@@ -7,7 +7,7 @@ export const PENDING_KEY = "nibble.pendingAiKey";
 
 export function connectUrl() {
   const redirect = location.origin + location.pathname;
-  const q = new URLSearchParams({ redirect_uri: redirect, redirect_url: redirect, scope: "usage", models: "text,image" });
+  const q = new URLSearchParams({ redirect_uri: redirect, redirect_url: redirect, scope: "usage", models: "text" });
   return `${AUTH}?${q}`;
 }
 
@@ -75,9 +75,25 @@ Return ONLY JSON: {"name":string,"emoji":string,"serving":string,"n":{${NUTR_SPE
 
 export async function makeRecipe(settings, request, summary) {
   const sys = `You are Nibble's friendly healthy chef. Create ONE recipe matching the request and the user's profile (respect allergies, diet style, dislikes, cooking skill, time and budget; favour their loved cuisines; keep it lower in what they're limiting).
-Return ONLY JSON: {"name":string,"emoji":string,"time":number,"serves":number,"meal":"breakfast|lunch|dinner|snack|drink","ingredients":[string],"steps":[string],"n":{${NUTR_SPEC}},"why":string}
-"n" is per serving. "why" = one cute sentence on why it fits them.`;
+Return ONLY JSON: {"name":string,"emoji":string,"time":number,"serves":number,"meal":"breakfast|lunch|dinner|snack|drink","ingredients":[string],"steps":[string],"n":{${NUTR_SPEC}},"why":string,"photoSearch":string}
+"n" is per serving. "why" = one cute sentence on why it fits them. "photoSearch" = the plain, common name of the classic dish it is closest to (e.g. "brigadeiro", "pad thai", "overnight oats"), used to find a real photo.`;
   return call(settings, [{ role: "system", content: sys }, { role: "user", content: `Profile:\n${summary}\n\nRequest: ${request}` }], { json: true, maxTokens: 1500 });
+}
+
+export async function recipeFromPhoto(settings, dataUrl, description, summary, healthier) {
+  const sys = `You are Nibble's friendly chef. The user sends a photo of a dish (plus maybe a description) and wants the RECIPE to make it at home.
+Identify the dish carefully, then write a realistic, home-cook-friendly recipe that recreates it.
+${healthier ? "Make it a HEALTHIER version that fits the user's goals and limits while keeping the look and taste they love (smart swaps, less sugar/salt/fat where it matters)." : "Keep it faithful to the original dish."}
+Always respect their allergies and diet style: if the dish contains something they can't eat, swap it and say so.
+Return ONLY JSON: {"isFood":bool,"dish":string,"name":string,"emoji":string,"time":number,"serves":number,"meal":"breakfast|lunch|dinner|snack|drink","ingredients":[string],"steps":[string],"n":{${NUTR_SPEC}},"why":string,"swaps":[string]}
+"name" = recipe title. "n" is per serving. "why" = one cute sentence about the dish. "swaps" = short list of the healthier/allergy swaps you made (empty if none). If the photo isn't food, isFood=false.`;
+  return call(settings, [
+    { role: "system", content: sys },
+    { role: "user", content: [
+      { type: "text", text: `User profile:\n${summary}\n\n${description ? `What the user says about it: ${description}` : "No description given."}` },
+      { type: "image_url", image_url: { url: dataUrl, detail: "low" } },
+    ] },
+  ], { json: true, maxTokens: 1800 });
 }
 
 export async function coach(settings, history, summary, today) {
@@ -91,20 +107,6 @@ ${summary}
 TODAY SO FAR:
 ${today}`;
   return call(settings, [{ role: "system", content: sys }, ...history.slice(-16)], { maxTokens: 900 });
-}
-
-// Food photo for a recipe. Returns a Blob (jpeg/png).
-export async function makeImage(settings, prompt) {
-  const key = settings.ai?.key;
-  if (!key) throw new AiError("Connect the AI helper first (Me → AI helper).", "nokey");
-  const q = new URLSearchParams({ model: "flux", width: "768", height: "512", nologo: "true", seed: String(Math.floor(Math.random() * 1e6)) });
-  let res;
-  try { res = await fetch(`https://gen.pollinations.ai/image/${encodeURIComponent(prompt)}?${q}`, { headers: { Authorization: `Bearer ${key}` } }); }
-  catch { throw new AiError("Couldn't reach the AI — check your internet connection.", "net"); }
-  if (!res.ok) throw httpError(res.status);
-  const blob = await res.blob();
-  if (!blob.type.startsWith("image/")) throw new AiError("The AI didn't send back a picture — try again.", "parse");
-  return blob;
 }
 
 // Estimate how much water was drunk from photos of a bottle.

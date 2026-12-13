@@ -349,6 +349,7 @@ const ACTIONS = {
     const lg = getLog(viewDate || todayKey());
     lg.entries = lg.entries.filter((x) => x.id !== el.dataset.id); save(); renderToday(); toast("Removed");
   },
+  entry: (el) => openEntry(el.dataset.id),
   delEx: (el) => { const lg = getLog(viewDate || todayKey()); lg.exercise = lg.exercise.filter((x) => x.id !== el.dataset.id); save(); route(); },
   food: (el) => openFood(allFoods().find((f) => f.id === el.dataset.id) || ui.lastResults?.find((f) => f.id === el.dataset.id)),
   recipe: (el) => openRecipe([...(D.savedRecipes || []), ...RECIPES].find((r) => r.id === el.dataset.id)),
@@ -452,8 +453,12 @@ function pickMsg(lg, tot) {
   return "You're doing great today! 🌟";
 }
 
-const entryRow = (e) => `<li class="item"><div class="em">${e.image ? `<img src="${esc(e.image)}" alt="">` : e.emoji || "🍽️"}</div>
-  <div class="body"><b>${esc(e.name)}</b><small>${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")} · ${tracked().slice(0, 3).map((k) => k === "treats" ? (e.treat ? "🍩 treat" : "") : nTag(k, e.n[k])).filter(Boolean).join(" · ")}</small></div>
+const FEELS = [["loved", "😋", "Loved it"], ["ok", "🙂", "It was okay"], ["hungry", "🤤", "Still hungry"], ["full", "😮‍💨", "Too full"],
+  ["bad", "🤢", "Didn't feel great"], ["craving", "🍫", "Was a craving"], ["stress", "😣", "Stress eating"], ["social", "👯", "With friends"]];
+const feelOf = (k) => FEELS.find((f) => f[0] === k);
+const noteLine = (e) => (e.note || e.feel ? `<small class="note">${e.feel ? `${feelOf(e.feel)?.[1] || ""} ${esc(feelOf(e.feel)?.[2] || "")}` : ""}${e.feel && e.note ? " · " : ""}${e.note ? `“${esc(e.note)}”` : ""}</small>` : "");
+const entryRow = (e) => `<li class="item click" data-act="entry" data-id="${e.id}"><div class="em">${e.image ? `<img src="${esc(e.image)}" alt="">` : e.emoji || "🍽️"}</div>
+  <div class="body"><b>${esc(e.name)}</b><small>${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")} · ${tracked().slice(0, 3).map((k) => k === "treats" ? (e.treat ? "🍩 treat" : "") : nTag(k, e.n[k])).filter(Boolean).join(" · ")}</small>${noteLine(e)}</div>
   <button class="btn plain small" data-act="delEntry" data-id="${e.id}" aria-label="Remove">✕</button></li>`;
 
 const meter = (label, emoji, val, target, unit, color) => `<div class="meter"><div class="row"><span>${emoji} ${label}</span><span class="spacer"></span><small><b>${fmt(val)}</b> / ${fmt(target)} ${unit}</small></div>
@@ -497,7 +502,7 @@ function tipOfDay() {
 // ---------- food detail & logging
 function openFood(food, opts = {}) {
   if (!food) return;
-  let qty = opts.qty || 1, meal = opts.meal || mealNow();
+  let qty = opts.qty || 1, meal = opts.meal || mealNow(), note = "", feel = null, noteOpen = false;
   const key = viewDate || todayKey();
   const draw = (m) => {
     const tot = dayTotals(getLog(key));
@@ -518,6 +523,8 @@ function openFood(food, opts = {}) {
         <div class="qty"><button data-q="-">−</button><b>${fmt(qty)}</b><button data-q="+">＋</button><small class="muted">servings</small></div>
         <select class="input" id="mealSel" style="width:auto">${MEALS.map(([k, l]) => `<option value="${k}" ${k === meal ? "selected" : ""}>${l}</option>`).join("")}</select>
       </div>
+      <details id="noteBox" style="margin-top:12px" ${noteOpen ? "open" : ""}><summary class="muted" style="cursor:pointer;font-weight:700">📝 Add a comment ${note || feel ? "✓" : "(optional)"}</summary>
+        ${noteEditor(note, feel)}</details>
       <div class="row" style="margin-top:14px">
         <button class="btn ghost" id="favBtn" aria-label="Favourite">${fav ? "★" : "☆"}</button>
         <button class="btn block lg" id="logBtn">Log it${key !== todayKey() ? " (that day)" : ""} ✓</button>
@@ -525,6 +532,8 @@ function openFood(food, opts = {}) {
       ${food.source === "off" ? `<p class="muted center" style="font-size:.75rem;margin-top:10px">Data from Open Food Facts</p>` : food.source === "ai" ? `<p class="muted center" style="font-size:.75rem;margin-top:10px">AI estimate — real values may vary</p>` : ""}`;
     m.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => { qty = Math.max(0.5, qty + (b.dataset.q === "+" ? 0.5 : -0.5)); draw(m); }));
     m.querySelector("#mealSel").onchange = (e) => (meal = e.target.value);
+    m.querySelector("#noteBox").ontoggle = (e) => (noteOpen = e.target.open);
+    bindNoteEditor(m, (n, f) => { note = n; feel = f; }, () => draw(m));
     m.querySelector("#favBtn").onclick = () => {
       if (fav) D.favorites = D.favorites.filter((x) => x !== food.id);
       else { D.favorites.push(food.id); if (!allFoods().some((f) => f.id === food.id)) D.customFoods.push({ ...food }); }
@@ -532,7 +541,7 @@ function openFood(food, opts = {}) {
     };
     m.querySelectorAll("[data-swap]").forEach((el) => (el.onclick = () => { close(); openFood(FOODS.find((f) => f.id === el.dataset.swap), { meal }); }));
     m.querySelector("#logBtn").onclick = () => {
-      logEntry(food, qty, meal, key);
+      logEntry(food, qty, meal, key, { note: note.trim() || undefined, feel: feel || undefined });
       close();
       toast(v.level >= 2 ? "Logged. Tomorrow's a new day 💛" : "Logged! Yum ✨");
       if (currentRoute() === "today") renderToday(); else route();
@@ -670,25 +679,41 @@ function foodRecipes() {
       <textarea class="input" id="recipeReq" placeholder="e.g. a healthier pizza · something sweet but low sugar · I have eggs, spinach and rice" style="min-height:70px"></textarea>
       <button class="btn block" id="recipeBtn" style="margin-top:10px">Create recipe 👩‍🍳</button>
     </div>
+    <div class="card">
+      <h3>📸 Get the recipe from a photo</h3>
+      <p class="muted" style="margin-bottom:8px">Saw something yummy? Send a picture and I'll tell you how to make it.</p>
+      <label class="drop" for="rpFile" style="padding:14px;display:block">${ui.rpImg ? `<img src="${ui.rpImg}" alt="" style="max-height:180px;border-radius:14px">` : `<div style="font-size:2rem">📷</div><b>Take or choose a photo</b>`}
+        <input type="file" id="rpFile" accept="image/*" capture="environment" class="sr"></label>
+      <textarea class="input" id="rpDesc" placeholder="Tell me about it (optional) — e.g. a chocolate cake from my grandma's bakery, it had a gooey middle" style="min-height:64px;margin-top:10px">${esc(ui.rpDesc || "")}</textarea>
+      <label class="check" style="margin:10px 0"><input type="checkbox" id="rpHealthy" ${ui.rpHealthy === false ? "" : "checked"}> Make it a healthier version for me</label>
+      <button class="btn block" id="rpBtn" ${ui.rpImg ? "" : "disabled"}>Tell me the recipe 👩‍🍳</button>
+    </div>
     <div class="chips" style="margin-bottom:12px">${meals.map(([m, l]) => `<button class="chip sm ${ui.recipeMeal === m ? "on" : ""}" data-meal="${m}">${l}</button>`).join("")}
       <button class="chip sm ${ui.fitsMe ? "on" : ""}" id="fitsMe">✓ Fits my diet</button></div>
     ${list.length ? `<div class="rgrid">${list.map((r) => {
       const fits = r.time <= maxTime + 10, g = healthScore({ n: r.n, tags: [] }).grade;
-      return `<div class="rcard" data-act="recipe" data-id="${r.id}" role="button" tabindex="0">${recipeArt(r, { size: "card", photo: D.recipeImages?.[r.id] })}
+      return `<div class="rcard" data-act="recipe" data-id="${r.id}" role="button" tabindex="0">${recipeArt(r, { size: "card", photo: recipePhoto(r) })}
         <div class="info"><div class="row" style="align-items:flex-start"><b style="flex:1">${esc(r.name)}</b><div class="grade ${g}" style="width:24px;height:24px;font-size:.75rem">${g}</div></div>
         <small class="muted">⏱ ${r.time} min${fits ? "" : " ⚠️"} · ${D.settings.gentle ? "" : `${Math.round(r.n.kcal)} kcal · `}${fmt(r.n.sugar)} g sugar${r.ai ? " · ✨ yours" : ""}</small></div></div>`;
     }).join("")}</div>` : `<div class="card"><div class="empty"><div class="big">🥄</div>No recipes match — try the AI chef!</div></div>`}`;
   $$("[data-meal]").forEach((b) => (b.onclick = () => { ui.recipeMeal = b.dataset.meal; foodRecipes(); }));
   $("#fitsMe").onclick = () => { ui.fitsMe = !ui.fitsMe; foodRecipes(); };
+  $("#rpFile").onchange = async (e) => {
+    const f = e.target.files[0]; if (!f) return;
+    try { ui.rpImg = await resizeImage(f, 768); ui.rpDesc = $("#rpDesc").value; foodRecipes(); } catch (err) { toast(err.message); }
+  };
+  $("#rpDesc").oninput = (e) => (ui.rpDesc = e.target.value);
+  $("#rpHealthy").onchange = (e) => (ui.rpHealthy = e.target.checked);
+  $("#rpBtn").onclick = (e) => recipeFromPhoto(ui.rpImg, $("#rpDesc").value.trim(), $("#rpHealthy").checked, e.target);
   $("#recipeBtn").onclick = async (e) => {
     const req = $("#recipeReq").value.trim() || "a healthy meal I'd love, based on my favourite foods";
     if (!D.settings.ai.key) return connectAiPrompt();
     e.target.disabled = true; e.target.innerHTML = `Cooking up ideas… 🍳`;
     try {
       const r = await ai.makeRecipe(D.settings, req, profileSummary(D));
-      const recipe = { id: "ai" + uid(), name: r.name, emoji: r.emoji || "🍽️", time: +r.time || 20, serves: +r.serves || 1, meal: r.meal || "dinner", tags: [], ingredients: r.ingredients || [], steps: r.steps || [], n: normN(r.n), why: r.why, ai: true };
+      const recipe = { id: "ai" + uid(), photoSearch: r.photoSearch, name: r.name, emoji: r.emoji || "🍽️", time: +r.time || 20, serves: +r.serves || 1, meal: r.meal || "dinner", tags: [], ingredients: r.ingredients || [], steps: r.steps || [], n: normN(r.n), why: r.why, ai: true };
       openRecipe(recipe, true);
-      makeRecipePhoto(recipe, true);
+      findRealPhoto(recipe, r.photoSearch);
     } catch (err) { aiError(err); }
     e.target.disabled = false; e.target.textContent = "Create recipe 👩‍🍳";
   };
@@ -700,8 +725,9 @@ function openRecipe(r, unsaved = false) {
   const asFood = { id: r.id, name: r.name, emoji: r.emoji, serving: "1 serving", n: r.n, tags: r.tags };
   const v = verdict(asFood, 1, P(), D.targets, tracked(), dayTotals(getLog(viewDate || todayKey())));
   modal(`
-    <div style="position:relative" id="rHero">${recipeArt(r, { photo: D.recipeImages?.[r.id] })}
-      <button class="btn small photo-btn" id="rPhoto" style="${D.recipeImages?.[r.id] ? "opacity:.85" : ""}">✨ ${D.recipeImages?.[r.id] ? "New photo" : "Make a photo"}</button></div>
+    <div style="position:relative" id="rHero">${recipeArt(r, { photo: recipePhoto(r) })}
+      <label class="btn small photo-btn" style="cursor:pointer">📷 ${D.myRecipePhotos?.[r.id] || r.userPhoto ? "Change my photo" : "Add my photo"}<input type="file" id="rPhoto" accept="image/*" capture="environment" class="sr"></label></div>
+    <div id="rCredit">${photoCredit(r)}</div>
     <div class="row"><div style="flex:1"><h2 style="margin:0">${r.emoji} ${esc(r.name)}</h2><small class="muted">⏱ ${r.time} min · serves ${r.serves}</small></div></div>
     ${r.why ? `<p class="bubble-say" style="margin-top:12px">${esc(r.why)}</p>` : ""}
     <div class="verdict ${v.key}"><h3>${v.emoji} ${v.title}</h3>${v.reasons.length ? `<ul>${v.reasons.map((x) => `<li>${x.icon} ${esc(x.text)}</li>`).join("")}</ul>` : ""}</div>
@@ -713,7 +739,15 @@ function openRecipe(r, unsaved = false) {
       ${r.ai ? `<button class="btn ghost" id="saveR">${saved ? "🗑 Remove" : "★ Save"}</button>` : ""}
       <button class="btn block" id="logR">Log a serving ✓</button>
     </div>`, (m, close) => {
-    m.querySelector("#rPhoto").onclick = () => makeRecipePhoto(r);
+    m.querySelector("#rPhoto").onchange = async (e) => {
+      const f = e.target.files[0]; if (!f) return;
+      try {
+        (D.myRecipePhotos ||= {})[r.id] = await resizeImage(f, 520); save();
+        $("#rHero .rart").outerHTML = recipeArt(r, { photo: recipePhoto(r) });
+        $("#rCredit").innerHTML = photoCredit(r);
+        toast("Looks delicious! 📸");
+      } catch (err) { toast(err.message); }
+    };
     m.querySelector("#logR").onclick = () => { logEntry(asFood, 1, mealNow(), viewDate || todayKey()); close(); toast("Logged! Enjoy 😋"); route(); };
     m.querySelector("#saveR")?.addEventListener("click", () => {
       if (saved) D.savedRecipes = D.savedRecipes.filter((x) => x.id !== r.id); else D.savedRecipes.unshift(r);
@@ -840,10 +874,12 @@ function drawScanResult(body, s) {
     </div>
     <div class="card"><h3>What I found</h3><ul class="list">${items.map((i, idx) => `<li class="item"><label class="check"><input type="checkbox" data-pick="${idx}" checked></label><div class="em">${i.emoji}</div><div class="body"><b>${esc(i.name)}</b><small>${esc(i.serving)} · ${tracked().filter((k) => k !== "treats").slice(0, 2).map((k) => nTag(k, i.n[k])).join(" · ")}</small></div><button class="btn plain small" data-open="${idx}">Details</button></li>`).join("")}</ul>
       <div class="row" style="margin-top:10px"><select class="input" id="scanMeal" style="width:auto">${MEALS.map(([k, l]) => `<option value="${k}" ${k === mealNow() ? "selected" : ""}>${l}</option>`).join("")}</select><button class="btn block" id="logAll">Log selected ✓</button></div>
+      <button class="btn ghost block" id="scanRecipe" style="margin-top:8px">👩‍🍳 Get the recipe for this</button>
       <button class="btn plain block" id="again" style="margin-top:6px">Scan something else</button>
     </div>
     <p class="muted center" style="font-size:.78rem">Estimates from a photo can be off — adjust portions if needed. Not medical advice.</p>`;
   $$("[data-open]").forEach((b) => (b.onclick = () => { ui.lastResults = items; openFood(items[+b.dataset.open]); }));
+  $("#scanRecipe").onclick = (e) => recipeFromPhoto(s.img, r.dish || "", true, e.target);
   $("#again").onclick = () => { ui.scanState = null; renderScan(); };
   $("#logAll").onclick = () => {
     const meal = $("#scanMeal").value;
@@ -1010,7 +1046,9 @@ async function sendChat(text) {
   D.chat.push({ role: "user", content: text });
   ui.chatBusy = true; renderCoach();
   const lg = getLog(), tot = dayTotals(lg);
+  const recentNotes = [0, 1, 2].flatMap((i) => { const d = new Date(); d.setDate(d.getDate() - i); return (D.logs[dateKey(d)]?.entries || []).filter((e) => e.note || e.feel).map((e) => `${i ? `${i}d ago` : "today"}: ${e.name} — ${[feelOf(e.feel)?.[2], e.note].filter(Boolean).join(", ")}`); }).slice(-12);
   const today = `Time now: ${new Date().toLocaleString()}. Eaten today: ${lg.entries.map((e) => e.name).join(", ") || "nothing yet"}.
+User's comments on recent food: ${recentNotes.join("; ") || "none"}.
 Totals: ${tracked().map((k) => `${NUTRIENTS[k].label} ${fmt(tot[k] || 0)}/${fmt(D.targets[k])}${unitOf(k)}`).join(", ")}; protein ${fmt(tot.protein)}g; fiber ${fmt(tot.fiber)}g; water ${waterOf(lg)}/${waterGoal()} ml; exercise ${lg.exercise.reduce((s, x) => s + x.min, 0)} min.
 Today's schedule: ${(D.schedule[dayId()] || []).map((s) => `${s.time} ${s.title}`).join("; ")}.`;
   try {
@@ -1364,23 +1402,33 @@ function editBottle(b, after) {
   });
 }
 
-// ---------- Recipe photos (AI image, saved in the account)
-async function makeRecipePhoto(r, quiet = false) {
-  if (!D.settings.ai.key) { if (!quiet) connectAiPrompt(); return; }
-  const btn = $("#rPhoto");
-  if (btn) { btn.disabled = true; btn.textContent = "📸 Making a photo…"; }
+// ---------- Recipe photos: REAL photos only
+// 1) the user's own photo of the dish, 2) the recipe's curated Wikimedia Commons photo,
+// 3) for AI-chef recipes: a real photo of the dish found on Wikipedia. Otherwise the drawn picture.
+function recipePhoto(r) {
+  return D.myRecipePhotos?.[r.id] || r.userPhoto || r.photo?.src || r.wiki?.src || null;
+}
+function photoCredit(r) {
+  if (D.myRecipePhotos?.[r.id] || r.userPhoto) return `<small class="muted" style="display:block;margin:-8px 0 10px;font-size:.72rem">📷 Your photo</small>`;
+  const c = r.photo || r.wiki;
+  if (!c) return "";
+  return `<small class="muted" style="display:block;margin:-8px 0 10px;font-size:.72rem">Photo${r.wiki && !r.photo ? " of a similar dish" : ""}: <a href="${esc(c.page)}" target="_blank" rel="noopener">${esc(c.credit || "Wikimedia")}</a>${c.license ? ` · ${esc(c.license)}` : ""}</small>`;
+}
+
+async function findRealPhoto(recipe, hint) {
+  const term = (hint || recipe.name).replace(/\b(healthier|healthy|easy|quick|simple|homemade|mini|light|lighter|low[- ]sugar|sugar[- ]free|protein|my|the|best|bites?|style|cups?)\b/gi, " ").replace(/\s+/g, " ").trim();
+  if (!term) return;
   try {
-    const prompt = `Appetizing overhead food photo of ${r.name}, homemade, made with ${(r.ingredients || []).slice(0, 5).join(", ")}. Bright natural light, pastel background, cute styling, no text`;
-    const blob = await ai.makeImage(D.settings, prompt);
-    const url = await resizeImage(blob, 520);
-    (D.recipeImages ||= {})[r.id] = url;
-    save();
+    const q = new URLSearchParams({ action: "query", generator: "search", gsrsearch: term, gsrlimit: "6", prop: "pageimages|info", inprop: "url", piprop: "thumbnail", pithumbsize: "640", format: "json", origin: "*" });
+    const j = await (await fetch(`https://en.wikipedia.org/w/api.php?${q}`)).json();
+    const pages = Object.values(j.query?.pages || {}).sort((a, b) => a.index - b.index);
+    const hit = pages.find((p) => p.thumbnail && /\.(jpe?g|png)$/i.test(p.thumbnail.source) && !/\.svg/i.test(p.thumbnail.source));
+    if (!hit) return;
+    recipe.wiki = { src: hit.thumbnail.source, page: hit.fullurl, credit: `Wikipedia · ${hit.title}` };
+    if (D.savedRecipes.some((x) => x.id === recipe.id)) save();
     const hero = $("#rHero .rart");
-    if (hero) hero.outerHTML = recipeArt(r, { photo: url });
-    if (currentRoute() === "food" && ui.foodTab === "recipes" && !document.querySelector(".modal")) renderFood();
-  } catch (err) { if (!quiet || err.code === "auth") aiError(err); }
-  const b2 = $("#rPhoto");
-  if (b2) { b2.disabled = false; b2.textContent = "✨ New photo"; }
+    if (hero && !D.myRecipePhotos?.[recipe.id]) { hero.outerHTML = recipeArt(recipe, { photo: recipePhoto(recipe) }); $("#rCredit").innerHTML = photoCredit(recipe); }
+  } catch { /* offline or blocked: keep the drawn picture */ }
 }
 
 window.addEventListener("nibble:quota", () => toast("Your phone's storage for Nibble is full — try deleting some photos 📸", 4000));
@@ -1526,3 +1574,62 @@ function updateBadge() {
 }
 
 boot();
+
+// ---------- Comments on food
+function noteEditor(note, feel) {
+  return `<div class="chips" style="margin:10px 0">${FEELS.map(([k, e, l]) => `<button type="button" class="chip sm ${feel === k ? "on" : ""}" data-feel="${k}">${e} ${l}</button>`).join("")}</div>
+    <textarea class="input" id="noteIn" placeholder="Write a comment… e.g. ate it with my friends after practice, felt bloated later" style="min-height:70px">${esc(note || "")}</textarea>`;
+}
+function bindNoteEditor(m, onChange, redraw) {
+  const ta = m.querySelector("#noteIn");
+  let feel = m.querySelector("[data-feel].on")?.dataset.feel || null;
+  ta.oninput = () => onChange(ta.value, feel);
+  m.querySelectorAll("[data-feel]").forEach((b) => (b.onclick = () => {
+    feel = feel === b.dataset.feel ? null : b.dataset.feel;
+    onChange(ta.value, feel);
+    if (redraw) redraw(); else m.querySelectorAll("[data-feel]").forEach((x) => x.classList.toggle("on", x.dataset.feel === feel));
+  }));
+}
+
+function openEntry(id) {
+  const key = viewDate || todayKey();
+  const e = getLog(key).entries.find((x) => x.id === id);
+  if (!e) return;
+  let note = e.note || "", feel = e.feel || null, meal = e.meal;
+  const keys = ["kcal", "sugar", "carbs", "protein", "fiber", "sodium"].filter((k) => !(D.settings.gentle && k === "kcal"));
+  modal(`<div class="row"><div class="em" style="width:52px;height:52px;border-radius:16px;background:var(--surface2);display:grid;place-items:center;font-size:1.7rem;overflow:hidden">${e.image ? `<img src="${esc(e.image)}" alt="" style="width:100%;height:100%;object-fit:cover">` : e.emoji || "🍽️"}</div>
+      <div style="flex:1"><h2 style="margin:0">${esc(e.name)}</h2><small class="muted">${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")} · ${new Date(e.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small></div></div>
+    <div class="nutri" style="margin-top:14px">${keys.map((k) => `<div><b>${fmt(e.n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+    <h3 style="margin-top:16px">📝 Your comment</h3>
+    <p class="muted" style="margin:0">How was it? How did you feel after? Notes help you (and Coach Nib) spot patterns.</p>
+    <div id="noteWrap">${noteEditor(note, feel)}</div>
+    <label class="field" style="margin-top:10px"><span>Meal</span><select class="input" id="eMeal">${MEALS.map(([k, l]) => `<option value="${k}" ${k === meal ? "selected" : ""}>${l}</option>`).join("")}</select></label>
+    <div class="row"><button class="btn danger" id="eDel">Delete</button><button class="btn block" id="eSave">Save ✓</button></div>`, (m, close) => {
+    bindNoteEditor(m, (n, f) => { note = n; feel = f; });
+    m.querySelector("#eMeal").onchange = (ev) => (meal = ev.target.value);
+    m.querySelector("#eSave").onclick = () => {
+      e.note = note.trim() || undefined; e.feel = feel || undefined; e.meal = meal;
+      save(); close(); toast(e.note || e.feel ? "Comment saved 📝" : "Saved"); renderToday();
+    };
+    m.querySelector("#eDel").onclick = () => { const lg = getLog(key); lg.entries = lg.entries.filter((x) => x.id !== id); save(); close(); renderToday(); toast("Removed"); };
+  });
+}
+
+// ---------- Recipe from a photo
+async function recipeFromPhoto(img, desc, healthier, btn) {
+  if (!img) return toast("Add a photo first 📷");
+  if (!D.settings.ai.key) return connectAiPrompt();
+  const label = btn?.textContent;
+  if (btn) { btn.disabled = true; btn.textContent = "Reading your photo… 👀"; }
+  try {
+    const r = await ai.recipeFromPhoto(D.settings, img, desc, profileSummary(D), healthier);
+    if (r.isFood === false) toast("Hmm, I couldn't spot food in that photo 🤔", 3000);
+    else {
+      const recipe = { id: "ai" + uid(), name: r.name || r.dish || "My recipe", emoji: r.emoji || "🍽️", time: +r.time || 30, serves: +r.serves || 2, meal: r.meal || "dinner", tags: [],
+        ingredients: r.ingredients || [], steps: r.steps || [], n: normN(r.n), ai: true, userPhoto: img,
+        why: [r.why, (r.swaps || []).length ? `Swaps I made: ${r.swaps.join("; ")}` : ""].filter(Boolean).join(" ") };
+      openRecipe(recipe, true);
+    }
+  } catch (err) { aiError(err); }
+  if (btn) { btn.disabled = false; btn.textContent = label; }
+}

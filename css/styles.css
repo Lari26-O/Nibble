@@ -279,3 +279,4 @@ input[type=range] { width: 100%; accent-color: var(--c-sky); }
 .ans .q small { display: block; font-weight: 400; }
 .ans .q b { display: block; font-size: .93rem; }
 .ans .v { color: var(--primary); font-weight: 800; font-size: .9rem; }
+.item .body small.note { color: var(--primary); font-weight: 700; white-space: normal; margin-top: 2px; }

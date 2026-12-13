@@ -1,4 +1,4 @@
-// Cute illustrated "photos" for recipes, drawn from their ingredients (no network needed).
+// Recipe pictures: real photos when we have one, otherwise a cute drawing made from the ingredients.
 import { esc } from "./ui.js";
 
 const ING = [
@@ -26,10 +26,10 @@ export function ingredientEmojis(r, max = 5) {
   return out;
 }
 
-// Large picture (modal hero) or small thumbnail. photo = optional data URL from the AI.
+// Large picture (modal hero) or small thumbnail. photo = a real photo URL (falls back to the drawing if it fails to load).
 export function recipeArt(r, { size = "hero", photo } = {}) {
   const [c1, c2] = SCENES[r.meal] || SCENES.lunch;
-  if (photo) return `<div class="rart ${size}"><img src="${esc(photo)}" alt="${esc(r.name)}"></div>`;
+  if (photo) return `<div class="rart ${size}" style="background:radial-gradient(circle at 30% 20%, ${c1}, ${c2})"><img src="${esc(photo)}" alt="${esc(r.name)}" loading="lazy" onerror="this.remove()"></div>`;
   const ems = ingredientEmojis(r, size === "hero" ? 5 : 0);
   const spots = [[14, 22, -14], [80, 18, 12], [10, 72, 10], [86, 70, -10], [50, 12, 0]];
   return `<div class="rart ${size}" style="background:radial-gradient(circle at 30% 20%, ${c1}, ${c2})" role="img" aria-label="${esc(r.name)}">

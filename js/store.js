@@ -47,7 +47,7 @@ export function newData(name) {
     name, created: Date.now(), onboarded: false,
     profile: {}, targets: {}, tracked: [],
     logs: {}, schedule: {}, customFoods: [], favorites: [], savedRecipes: [],
-    chat: [], weights: [], bottles: [], recipeImages: {},
+    chat: [], weights: [], bottles: [], myRecipePhotos: {},
     settings: { theme: "auto", gentle: false, units: "metric", ai: { key: "", model: "openai" } },
   };
 }
@@ -103,6 +103,7 @@ export async function resume() {
 function migrate(d) {
   const base = newData(d.name || "friend");
   const out = { ...base, ...d };
+  delete out.recipeImages; // old AI-generated pictures are no longer used (real photos only)
   out.settings = { ...base.settings, ...(d.settings || {}), ai: { ...base.settings.ai, ...((d.settings || {}).ai || {}) } };
   return out;
 }
