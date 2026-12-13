@@ -11,6 +11,7 @@ import * as ai from "./ai.js";
 import { searchOFF, barcodeOFF } from "./off.js";
 import { $, $$, esc, toast, modal, confirmBox, ring, mascot, md, resizeImage } from "./ui.js";
 import { recipeArt } from "./art.js";
+import { defaultReminders, buildReminders, remindersIcs } from "./reminders.js";
 
 const app = $("#app");
 let D = null; // decrypted user data
@@ -72,6 +73,8 @@ function afterLogin() {
   applyTheme(D.settings.theme);
   applyPendingKey();
   if (!D.onboarded) return renderQuizIntro();
+  if (!D.reminders) { D.reminders = defaultReminders(D.profile); save(); }
+  startReminderLoop();
   if (!location.hash || location.hash === "#") location.hash = "#/today";
   route();
 }
@@ -274,7 +277,9 @@ function finishQuiz() {
   D.schedule = generateSchedule(p);
   if (p.weight && !D.weights.length) D.weights.push({ date: todayKey(), kg: p.weight });
   D.onboarded = true;
+  D.reminders ||= defaultReminders(p);
   store.flush();
+  startReminderLoop();
   quiz = null;
   const t = D.targets;
   app.innerHTML = `
@@ -322,7 +327,10 @@ function route() {
   const r = currentRoute();
   window.scrollTo(0, 0);
   quiz = null;
-  ({ today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe, answers: renderAnswers }[r] || renderToday)();
+  updateBadge();
+  if (r === "water") { location.replace("#/today"); setTimeout(() => openWater(), 50); return; }
+  if (r === "log") { ui.foodTab = "search"; location.replace("#/food"); return; }
+  ({ reminders: renderReminders, today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe, answers: renderAnswers }[r] || renderToday)();
 }
 
 // global click actions
@@ -398,6 +406,7 @@ function renderToday() {
     ${mascot(mood, "mascot-bob")}
     <div class="bubble-say">${esc(msg)}</div>
   </section>
+  ${isToday ? nextReminderCard() : ""}
 
   <section class="card">
     <div class="card-head"><h3>🎯 Today's limits</h3><a class="btn plain small" href="#/me">Edit</a></div>
@@ -1080,6 +1089,7 @@ function renderMe() {
     <section class="card">
       <h3>👤 Account</h3>
       <div class="stack">
+        <a class="btn ghost block" href="#/reminders">🔔 Reminders &amp; app icon</a>
         <a class="btn ghost block" href="#/answers">📝 See &amp; change my quiz answers</a>
         <button class="btn ghost block" id="exportBtn">💾 Download a backup</button>
         <button class="btn ghost block" id="pwBtn">🔑 Change password</button>
@@ -1124,7 +1134,7 @@ function renderMe() {
       catch (e) { toast(e.message); }
     };
   });
-  $("#logout").onclick = () => { store.logOut(); D = null; viewDate = null; location.hash = ""; renderAuth("login"); };
+  $("#logout").onclick = () => { clearInterval(reminderTimer); navigator.clearAppBadge?.().catch(() => {}); store.logOut(); D = null; viewDate = null; location.hash = ""; renderAuth("login"); };
   $("#delAcc").onclick = async () => {
     if (await confirmBox("Delete your account?", "This permanently erases your account and everything you logged on this device.", "Delete forever", true)) {
       store.deleteAccount(); D = null; location.hash = ""; renderAuth("signup");
@@ -1138,7 +1148,6 @@ function weightSpark() {
   return `<svg viewBox="0 0 300 80" style="width:100%;height:80px;margin-bottom:10px"><polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 
-boot();
 
 // ---------- My quiz answers (change any one answer)
 const SCHEDULE_IDS = ["wake", "bed", "busyStart", "busyEnd", "busyDays", "occupation", "breakfast", "snacks", "exerciseDays", "exerciseTime"];
@@ -1211,6 +1220,7 @@ function addDrink(ml, label, emoji = "💧", key = viewDate || todayKey()) {
   (lg.drinks ||= []).push({ id: uid(), ml: Math.round(ml), label, emoji, time: Date.now() });
   save();
   const goal = waterGoal(), now = waterOf(lg);
+  updateBadge();
   toast(now >= goal && now - ml < goal ? "🎉 Water goal reached! Amazing!" : `💧 +${mlLabel(ml)} · ${mlLabel(now)} today`);
 }
 
@@ -1374,3 +1384,145 @@ async function makeRecipePhoto(r, quiet = false) {
 }
 
 window.addEventListener("nibble:quota", () => toast("Your phone's storage for Nibble is full — try deleting some photos 📸", 4000));
+
+// ---------- REMINDERS, notifications & app icon badge
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isInstalled = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const canNotify = () => "Notification" in window;
+const appUrl = () => location.origin + location.pathname;
+
+function todaysReminders() {
+  const d = dayId();
+  return buildReminders(D).filter((r) => r.days.includes(d));
+}
+
+function nextReminderCard() {
+  if (!D.reminders) return "";
+  const list = todaysReminders(), now = nowMin();
+  const next = list.find((r) => toMin(r.time) >= now);
+  const anyOn = ["water", "meals", "move", "sleep", "log"].some((k) => D.reminders[k].on);
+  if (!anyOn) return `<a class="card soft row" href="#/reminders" style="text-decoration:none;color:inherit"><span style="font-size:1.4rem">🔔</span><span style="flex:1"><b>Want daily reminders?</b><br><small class="muted">Water, meals, moving & bedtime nudges</small></span><span class="muted">›</span></a>`;
+  if (!next) return "";
+  return `<a class="card soft row" href="#/reminders" style="text-decoration:none;color:inherit;padding:12px 16px"><span style="font-size:1.4rem">${next.emoji}</span><span style="flex:1"><small class="muted">Next reminder · ${next.time}</small><br><b>${esc(next.title)}</b></span><span class="muted">🔔</span></a>`;
+}
+
+function renderReminders() {
+  const r = D.reminders ||= defaultReminders(P());
+  const list = buildReminders(D);
+  const perm = canNotify() ? Notification.permission : "unsupported";
+  const toggle = (k, emoji, label, sub) => `<label class="ans" style="cursor:pointer"><span style="font-size:1.4rem">${emoji}</span><span class="q"><b>${label}</b><small class="muted">${sub}</small></span><input type="checkbox" data-rem="${k}" ${r[k].on ? "checked" : ""} style="width:22px;height:22px;accent-color:var(--primary)"></label>`;
+  shell("Reminders", "Gentle nudges through your day", `
+    ${isIOS() && !isInstalled() ? `<section class="card" style="background:linear-gradient(135deg,var(--primary-soft),var(--surface))">
+      <h3>📲 Put Nibble on your Home Screen</h3>
+      <p class="muted" style="margin-bottom:6px">On iPhone, notifications and the app-icon number only work once Nibble is on your Home Screen:</p>
+      <ol style="margin:0;padding-left:20px"><li>Tap the <b>Share</b> button <span class="pill">⬆️</span> in Safari</li><li>Choose <b>Add to Home Screen</b></li><li>Open Nibble from the new 🍓 icon</li></ol></section>` : ""}
+
+    <section class="card">
+      <h3>🔔 What should I remind you about?</h3>
+      ${toggle("water", "💧", "Drink water", "")}
+      ${r.water.on ? `<div class="chips" style="margin:4px 0 8px 40px">${[[60, "Every hour"], [90, "Every 1½ h"], [120, "Every 2 h"], [180, "Every 3 h"]].map(([v, l]) => `<button class="chip sm ${r.water.every === v ? "on" : ""}" data-every="${v}">${l}</button>`).join("")}</div>` : ""}
+      ${toggle("meals", "🍽️", "Meal times", "From your schedule")}
+      ${toggle("move", "💪", "Time to move", "On your workout days")}
+      ${toggle("sleep", "🌙", "Wind down for bed", "Before your bedtime")}
+      ${toggle("log", "📝", "Evening check-in", "Log anything you missed")}
+      ${r.log.on ? `<div class="row" style="margin:4px 0 0 40px"><small class="muted">at</small><input class="input" type="time" id="logTime" value="${r.log.time}" style="max-width:140px;padding:8px 10px"></div>` : ""}
+    </section>
+
+    <section class="card">
+      <h3>📅 Get them even when Nibble is closed</h3>
+      <p class="muted">Adds your ${list.length} reminders to your phone's Calendar app as repeating alerts. Your phone does the pinging, so it works any time.</p>
+      <button class="btn block" id="addCal" ${list.length ? "" : "disabled"}>📅 Add reminders to my calendar</button>
+      <p class="muted" style="font-size:.8rem;margin:8px 0 0">${isIOS() ? "On iPhone tap <b>Add All</b> when Calendar opens. If nothing happens, open Nibble in Safari and tap again." : "Open the downloaded file and choose your calendar app."} Changed your reminders? Delete the old “Nibble reminders” events and add them again.</p>
+    </section>
+
+    <section class="card">
+      <h3>📳 Notifications while Nibble is open</h3>
+      ${perm === "granted" ? `<p>✅ On. Nibble pings you at reminder times while it's open or in the background.</p><button class="btn ghost small" id="testNote">Send a test</button>`
+        : perm === "denied" ? `<p class="muted">Notifications are blocked. Turn them on for Nibble in your phone's Settings.</p>`
+        : perm === "unsupported" ? `<p class="muted">${isIOS() ? "Add Nibble to your Home Screen first (see above) to allow notifications." : "This browser doesn't support notifications."}</p>`
+        : `<button class="btn ghost block" id="askNote">Allow notifications</button>`}
+    </section>
+
+    <section class="card">
+      <h3>🍓 Number on the app icon</h3>
+      <p class="muted" style="margin-bottom:8px">Your Home Screen icon can show a little number, like a mini widget:</p>
+      <div class="chips">${[["water", "💧 Glasses of water left"], ["reminders", "🔔 Reminders left today"], ["off", "Off"]].map(([k, l]) => `<button class="chip sm ${r.badge === k ? "on" : ""}" data-badge="${k}">${l}</button>`).join("")}</div>
+      <p class="muted" style="font-size:.8rem;margin:8px 0 0">${"setAppBadge" in navigator ? "Updates whenever you open Nibble." : "Works when Nibble is on your Home Screen with notifications allowed."}</p>
+    </section>
+
+    <section class="card">
+      <h3>🗓️ Today's reminders</h3>
+      ${todaysReminders().map((x) => `<div class="tl ${toMin(x.time) < nowMin() ? "past" : ""}"><div class="time">${x.time}</div><div class="dot">${x.emoji}</div><div class="t">${esc(x.title)}</div></div>`).join("") || `<p class="muted">No reminders turned on.</p>`}
+      <small class="muted">Times come from your schedule — change them in Plan.</small>
+    </section>
+
+    <section class="card soft"><h3>🧩 Home Screen widgets?</h3><p class="muted" style="margin:0">Phones only allow real widgets for apps from the App Store / Play Store. The icon number above is the closest thing for now. If Nibble becomes a store app later, widgets can come with it!</p></section>
+    <p class="center"><a class="btn plain small" href="#/me">← Back to Me</a></p>`);
+
+  $$("[data-rem]").forEach((c) => (c.onchange = () => { r[c.dataset.rem].on = c.checked; save(); renderReminders(); }));
+  $$("[data-every]").forEach((b) => (b.onclick = () => { r.water.every = +b.dataset.every; save(); renderReminders(); }));
+  $("#logTime")?.addEventListener("change", (e) => { r.log.time = e.target.value || "20:30"; save(); });
+  $$("[data-badge]").forEach((b) => (b.onclick = () => { r.badge = b.dataset.badge; save(); updateBadge(); renderReminders(); }));
+  $("#addCal")?.addEventListener("click", addToCalendar);
+  $("#askNote")?.addEventListener("click", async () => {
+    try { await Notification.requestPermission(); } catch { /* old Safari */ }
+    if (Notification.permission === "granted") { notify("You're all set! 🍓", "Nibble will remind you at your reminder times."); updateBadge(); }
+    renderReminders();
+  });
+  $("#testNote")?.addEventListener("click", () => notify("💧 Water break!", "This is what a Nibble reminder looks like."));
+}
+
+function addToCalendar() {
+  const ics = remindersIcs(buildReminders(D), appUrl());
+  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  if (isIOS()) { location.href = url; }
+  else { const a = document.createElement("a"); a.href = url; a.download = "nibble-reminders.ics"; document.body.appendChild(a); a.click(); a.remove(); }
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast("📅 Opening your calendar…");
+}
+
+async function notify(title, body) {
+  try {
+    const opts = { body, icon: "icons/icon-192.png", badge: "icons/icon-192.png", tag: title, data: { url: appUrl() + "#/today" } };
+    const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration() : null;
+    if (reg) await reg.showNotification(title, opts); else new Notification(title, opts);
+  } catch { /* notifications unavailable */ }
+}
+
+let reminderTimer = null;
+function startReminderLoop() {
+  clearInterval(reminderTimer);
+  const tick = () => {
+    if (!D || !D.reminders) return;
+    const now = nowMin(), today = todayKey();
+    let fired;
+    try { fired = JSON.parse(localStorage.getItem("nibble.fired") || "{}"); } catch { fired = {}; }
+    if (fired.date !== today) fired = { date: today, ids: [] };
+    for (const r of todaysReminders()) {
+      const t = toMin(r.time);
+      if (now < t || now > t + 10 || fired.ids.includes(r.id)) continue;
+      fired.ids.push(r.id);
+      if (r.kind === "water" && waterOf(getLog()) >= waterGoal()) continue;
+      toast(`${r.emoji} ${r.title}`, 4000);
+      if (canNotify() && Notification.permission === "granted") notify(`${r.emoji} ${r.title}`, r.body);
+    }
+    localStorage.setItem("nibble.fired", JSON.stringify(fired));
+    updateBadge();
+  };
+  tick();
+  reminderTimer = setInterval(tick, 30000);
+}
+
+function updateBadge() {
+  if (!D || !("setAppBadge" in navigator)) return;
+  try {
+    const mode = D.reminders?.badge || "off";
+    let n = 0;
+    if (mode === "water") n = Math.max(0, Math.ceil((waterGoal() - waterOf(D.logs[todayKey()])) / 250));
+    if (mode === "reminders") n = todaysReminders().filter((r) => toMin(r.time) >= nowMin()).length;
+    (n > 0 ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+  } catch { /* not supported */ }
+}
+
+boot();
