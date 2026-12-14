@@ -109,13 +109,12 @@ function renderAuth(mode, prefill = "") {
         <button class="btn block lg" type="submit">${signup ? "Create my account ✨" : "Log in"}</button>
       </form>
     </div>
-    <p class="muted center" style="font-size:.85rem">🔒 Your password is never stored, and everything you log is encrypted on your device with a key only your password can unlock.</p>
+    <p class="muted center" style="font-size:.85rem">☁️ One account for all your devices. 🔒 Everything you log is locked on your device with your password before it's saved online, so only you can read it.</p>
     <p class="center"><button class="btn plain small" id="restoreBtn">Restore from a backup file</button></p>
   </div>`;
   const emailVal = () => $("#authForm [name=email]").value.trim();
   $$("[data-mode]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.mode, emailVal())));
   $$("[data-acct]").forEach((b) => (b.onclick = () => { $("#authForm [name=email]").value = b.dataset.acct; $("#authForm [name=password]").focus(); }));
-  const isPhoneApp = isInstalled() && isIOS();
   $("#restoreBtn").onclick = restoreBackup;
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
@@ -125,27 +124,21 @@ function renderAuth(mode, prefill = "") {
     btn.disabled = true; btn.textContent = "One sec…";
     try {
       if (signup) {
-        await store.signUp(f.get("name"), f.get("email"), f.get("password"));
-        D = await store.logIn(f.get("email"), f.get("password"), !!f.get("remember"));
+        D = await store.signUp(f.get("name"), f.get("email"), f.get("password"), !!f.get("remember"));
       } else {
         D = await store.logIn(f.get("email"), f.get("password"), !!f.get("remember"));
       }
       afterLogin();
     } catch (ex) {
       err.textContent = ex.message; btn.disabled = false; btn.textContent = signup ? "Create my account ✨" : "Log in";
-      if (/No account found/.test(ex.message)) {
-        err.innerHTML = `${esc(ex.message)}<div class="card" style="margin:10px 0 0;color:var(--ink);font-weight:600;font-size:.88rem;background:var(--surface2)">
-          📱 Nibble keeps accounts <b>on this device only</b>. ${isIOS() ? `On iPhone, the Home Screen app and Safari each have their <b>own separate</b> storage — and deleting the Home Screen app erases what was in it. ${isPhoneApp ? "If you made your account in Safari, log in there." : "If you made your account in the Home Screen app, open Nibble from there."}` : "If you made it on another phone or browser, log in there."}
-          <br>Have a backup file? Tap <b>Restore from a backup file</b> below.
-          <button type="button" class="btn block" id="makeIt" style="margin-top:10px">Create an account with this email ✨</button></div>`;
+      if (/Wrong email or password|Wrong password/.test(ex.message)) {
+        err.innerHTML = `${esc(ex.message)} <button type="button" class="btn plain small" id="forgot">Forgot password?</button>
+          <div class="muted" style="font-weight:600;font-size:.85rem;margin-top:4px">New to Nibble? <button type="button" class="btn plain small" id="makeIt">Create an account</button></div>`;
         $("#makeIt").onclick = () => renderAuth("signup", emailVal());
-      } else if (/Wrong password/.test(ex.message)) {
-        err.innerHTML = `${esc(ex.message)} <button type="button" class="btn plain small" id="forgot">Forgot password?</button>`;
-        $("#forgot").onclick = async () => {
-          const ok = await confirmBox("Forgot your password?", "Your Nibble data is locked with your password, so nobody (not even us) can open it without it. You can erase this account on this device and start fresh with the same email. Have a backup file? You'll still need the old password for it.", "Erase & start fresh", true);
-          if (!ok) return;
-          const em = emailVal(); store.forgetAccount(em); toast("Old account erased — let's make a new one 🍓"); renderAuth("signup", em);
-        };
+        $("#forgot").onclick = () => modal(`<h2>🔑 Forgot your password?</h2>
+          <p>Your Nibble data is <b>locked with your password</b> before it leaves your device, so nobody — not even Nibble's server — can open it without it. That keeps your health info private, but it also means the password can't be reset.</p>
+          <p class="muted">Try the passwords you usually use (they're case-sensitive). If it's really gone, you can make a new account with a different email.</p>
+          <button class="btn block" data-close>OK</button>`);
       }
     }
   };
@@ -1168,7 +1161,7 @@ function renderMe() {
         <button class="btn block" id="logout">Log out</button>
         <button class="btn danger block" id="delAcc">Delete account</button>
       </div>
-      <p class="muted" style="font-size:.8rem;margin-top:10px">🔒 Your data is encrypted (AES-256) on this device and can only be unlocked with your password. Use a backup file to move to another device.</p>
+      <p class="muted" style="font-size:.8rem;margin-top:10px">☁️ Your account works on all your devices — just log in. 🔒 Your data is encrypted (AES-256) with your password before it's saved online, so only you can read it.</p>
     </section>
 
     <p class="muted center" style="font-size:.78rem">Nibble 🍓 · Food data: built-in + <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> · AI: free <a href="https://ai.google.dev" target="_blank" rel="noopener">Gemini</a>, <a href="https://groq.com" target="_blank" rel="noopener">Groq</a> &amp; <a href="https://openrouter.ai" target="_blank" rel="noopener">OpenRouter</a> models<br>Nibble offers general wellness guidance, not medical advice.</p>
@@ -1204,10 +1197,15 @@ function renderMe() {
       catch (e) { toast(e.message); }
     };
   });
-  $("#logout").onclick = () => { clearInterval(reminderTimer); navigator.clearAppBadge?.().catch(() => {}); store.logOut(); D = null; viewDate = null; location.hash = ""; renderAuth("login"); };
+  $("#logout").onclick = async (e) => {
+    e.target.disabled = true; e.target.textContent = "Saving…";
+    clearInterval(reminderTimer); navigator.clearAppBadge?.().catch(() => {});
+    await store.logOut(); D = null; viewDate = null; location.hash = ""; renderAuth("login");
+  };
   $("#delAcc").onclick = async () => {
-    if (await confirmBox("Delete your account?", "This permanently erases your account and everything you logged on this device.", "Delete forever", true)) {
-      store.deleteAccount(); D = null; location.hash = ""; renderAuth("signup");
+    if (await confirmBox("Delete your account?", "This permanently erases your account and everything you logged, on every device.", "Delete forever", true)) {
+      try { await store.deleteAccount(); D = null; location.hash = ""; renderAuth("signup"); }
+      catch (err) { toast(err.message || "Couldn't delete right now — check your internet.", 3500); }
     }
   };
 }
@@ -1463,6 +1461,17 @@ async function findRealPhoto(recipe, hint) {
   } catch { /* offline or blocked: keep the drawn picture */ }
 }
 
+// Changes made on another device arrived: redraw what's on screen (unless a pop-up or typing is in progress)
+window.addEventListener("nibble:remote", () => {
+  D = store.data();
+  if (!D || quiz || document.querySelector(".modal") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
+  route();
+});
+// The password was changed on another device: this one has to log in again
+window.addEventListener("nibble:relogin", async () => {
+  toast("Your password was changed on another device — please log in again 🔑", 4500);
+  clearInterval(reminderTimer); D = null; location.hash = ""; renderAuth("login");
+});
 window.addEventListener("nibble:quota", () => toast("Your phone's storage for Nibble is full — try deleting some photos 📸", 4000));
 
 // ---------- REMINDERS, notifications & app icon badge

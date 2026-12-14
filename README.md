@@ -17,7 +17,11 @@ Nibble helps you control what's bad for you — sugar, calories, salt, saturated
 - 💗 **Gentle mode** hides calorie numbers for anyone who wants a kinder relationship with food.
 
 ## AI
-The AI features run on **free** AI services, with nothing for users to set up: **Google Gemini** (main), **Groq** (backup 1) and **OpenRouter's free models** (backup 2). If one is busy or out of free quota, Nibble switches to the next one automatically. The keys are in `js/config.js`; they are free-tier keys with no payment card, so they can never cost money. Each device can make up to 80 AI requests a day so the free allowance is shared fairly.
+The AI features run on **free** AI services, with nothing for users to set up: **Google Gemini** (main), **Groq** (backup 1) and **OpenRouter's free models** (backup 2). If one is busy or out of free quota, Nibble switches to the next one automatically. The keys are never in this public code: the app sends AI requests to Nibble's server (a Supabase Edge Function, `supabase/functions/ai`), which adds the keys. Only signed-in users can use it, with a daily fair-use limit per person.
+
+## Accounts on every device
+
+Accounts live on Nibble's server (Supabase), so the same login works on any phone, iPad or computer. Everything you log is **encrypted on your device with your password** (AES-256) before it's uploaded, so the server only stores scrambled data. Changes sync between devices automatically; if two devices change things at the same time, the changes are combined. The database setup is in `supabase/schema.sql`.
 
 ## Running it
 It's a static site with no build step. Open it with any static server, e.g. `python3 -m http.server`, or host it on GitHub Pages.

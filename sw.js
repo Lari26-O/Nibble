@@ -1,6 +1,6 @@
 // Offline support: cache the app shell, network-first so updates show up quickly.
-const CACHE = "nibble-v11";
-const SHELL = ["./", "index.html", "css/styles.css", "js/app.js", "js/store.js", "js/ui.js", "js/quiz.js", "js/health.js", "js/ai.js", "js/off.js", "js/art.js", "js/reminders.js", "js/scanner.js", "js/config.js",
+const CACHE = "nibble-v12";
+const SHELL = ["./", "index.html", "css/styles.css", "js/app.js", "js/store.js", "js/ui.js", "js/quiz.js", "js/health.js", "js/ai.js", "js/off.js", "js/art.js", "js/reminders.js", "js/scanner.js", "js/config.js", "js/cloud.js", "js/merge.js",
   "js/data/foods.js", "js/data/recipes.js", "js/data/workouts.js", "js/data/recipe-photos.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => { e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE).map((k) => caches.delete(k))))); self.clients.claim(); });

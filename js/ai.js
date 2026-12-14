@@ -1,14 +1,16 @@
 // AI features, powered by free AI services (Google Gemini, with Groq and OpenRouter as backups).
 // The keys live in config.js. Every request tries the main service first and moves to the
 // next one if it's busy, out of free quota or down — so the app keeps working.
-import { AI_PROVIDERS, AI_DAILY_LIMIT } from "./config.js";
+import { AI_PROVIDERS, AI_DAILY_LIMIT, AI_PROXY, SUPABASE_KEY } from "./config.js";
+import { cloudToken, signedIn } from "./cloud.js";
 
 export class AiError extends Error {
   constructor(msg, code) { super(msg); this.code = code; }
 }
 
-const providers = () => AI_PROVIDERS.filter((p) => p.key);
-export const ready = () => providers().length > 0;
+// The keys live on Nibble's server; you need to be signed in online to use the AI
+const providers = () => (AI_PROXY ? AI_PROVIDERS : []);
+export const ready = () => providers().length > 0 && signedIn();
 
 // Remember for a few minutes which service/model was busy, so we skip it straight away
 const COOL = "nibble.aiCooldown";
@@ -39,11 +41,18 @@ function parseJson(text) {
 async function tryOne(p, model, messages, json, maxTokens) {
   const body = { model, messages, max_tokens: Math.max(maxTokens, p.minTokens || 0), temperature: 0.4, ...(p.extra || {}) };
   if (!/^gemini|^gemma/.test(model)) delete body.reasoning_effort;
-  const res = await fetch(p.url, {
+  const token = await cloudToken().catch(() => null);
+  if (!token) throw new AiError("Please log in again to use the AI helper.", "signin");
+  const res = await fetch(AI_PROXY, {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}`, ...(p.headers || {}) },
-    body: JSON.stringify(body),
+    headers: { "Content-Type": "application/json", apikey: SUPABASE_KEY, Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ provider: p.id, body }),
   });
+  if (res.status === 429) {
+    const j = await res.json().catch(() => ({}));
+    if (j.error === "daily_limit") throw new AiError("You've used Nib's AI a lot today 🙈 It resets tomorrow — the free AI is shared by everyone.", "limit");
+  }
+  if (res.status === 401 && !(await res.clone().json().catch(() => ({}))).choices) throw new AiError("Please log in again to use the AI helper.", "signin");
   if (!res.ok) { const e = new Error("http " + res.status); e.status = res.status; throw e; }
   const data = await res.json();
   const text = (data.choices?.[0]?.message?.content || "").trim();
@@ -57,6 +66,7 @@ async function tryOne(p, model, messages, json, maxTokens) {
 async function call(_settings, messages, { json = false, maxTokens = 1200 } = {}) {
   const list = providers();
   if (!list.length) throw new AiError("The AI helper is taking a little break right now. Please try again later 🍓", "nokey");
+  if (!signedIn()) throw new AiError("Log in with internet to use the AI helper 🍓", "signin");
   countUse();
   const vision = hasImage(messages);
   let sawNet = false;
@@ -69,6 +79,7 @@ async function call(_settings, messages, { json = false, maxTokens = 1200 } = {}
         if (pass === 0 && isCool(id)) continue;
         try { return await tryOne(p, model, messages, json, maxTokens); }
         catch (e) {
+          if (e instanceof AiError) throw e;                         // signed out / daily limit: stop here
           if (e.status === undefined) { sawNet = true; coolDown(p.name + "|*", 60_000); break; } // can't reach this service: skip it for a minute
           if (e.status === 429) coolDown(id, 60_000);                 // busy / free quota used up
           else if (e.status === 401 || e.status === 403) { coolDown(p.name + "|*", 10 * 60_000); break; } // bad key: skip this service
