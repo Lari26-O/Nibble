@@ -1,56 +1,86 @@
-// AI features powered by Pollinations (https://pollinations.ai) — an independent AI gateway
-// running OpenAI GPT models. Each Nibble user connects their own free Pollinations account
-// ("Bring Your Own Pollen"), so no secret key is ever shipped inside this website.
-const API = "https://gen.pollinations.ai/v1/chat/completions";
-const AUTH = "https://enter.pollinations.ai/authorize";
-export const PENDING_KEY = "nibble.pendingAiKey";
-
-export function connectUrl() {
-  const redirect = location.origin + location.pathname;
-  const q = new URLSearchParams({ redirect_uri: redirect, redirect_url: redirect, scope: "usage", models: "text" });
-  return `${AUTH}?${q}`;
-}
-
-// Called at startup: grabs #api_key=... after the Pollinations redirect.
-export function captureKeyFromUrl() {
-  const m = location.hash.match(/api_key=([^&]+)/);
-  if (!m) return null;
-  const key = decodeURIComponent(m[1]);
-  sessionStorage.setItem(PENDING_KEY, key);
-  history.replaceState(null, "", location.pathname + "#/me");
-  return key;
-}
+// AI features, powered by free AI services (Google Gemini, with Groq and OpenRouter as backups).
+// The keys live in config.js. Every request tries the main service first and moves to the
+// next one if it's busy, out of free quota or down — so the app keeps working.
+import { AI_PROVIDERS, AI_DAILY_LIMIT } from "./config.js";
 
 export class AiError extends Error {
   constructor(msg, code) { super(msg); this.code = code; }
 }
 
-function httpError(status) {
-  if (status === 401 || status === 403) return new AiError("Your AI connection expired or isn't valid. Please reconnect it in Me → AI helper.", "auth");
-  if (status === 402) return new AiError("Your Pollinations AI balance ran out. Top it up or do a free quest at enter.pollinations.ai, then try again.", "funds");
-  if (status === 429) return new AiError("The AI is a bit busy. Wait a few seconds and try again.", "rate");
-  return new AiError(`The AI had a problem (${status}). Try again in a moment.`, "http");
+const providers = () => AI_PROVIDERS.filter((p) => p.key);
+export const ready = () => providers().length > 0;
+
+// Remember for a few minutes which service/model was busy, so we skip it straight away
+const COOL = "nibble.aiCooldown";
+const cooling = () => { try { return JSON.parse(sessionStorage.getItem(COOL) || "{}"); } catch { return {}; } };
+function coolDown(id, ms) { const c = cooling(); c[id] = Date.now() + ms; sessionStorage.setItem(COOL, JSON.stringify(c)); }
+const isCool = (id) => (cooling()[id] || 0) > Date.now();
+
+// Fair-use counter (per device, per day)
+function countUse() {
+  const day = new Date().toDateString();
+  let u; try { u = JSON.parse(localStorage.getItem("nibble.aiUse") || "{}"); } catch { u = {}; }
+  if (u.day !== day) u = { day, n: 0 };
+  if (u.n >= AI_DAILY_LIMIT) throw new AiError("You've used Nib's AI a lot today 🙈 It resets tomorrow — the free AI is shared by everyone.", "limit");
+  u.n++; localStorage.setItem("nibble.aiUse", JSON.stringify(u));
 }
 
-async function call(settings, messages, { json = false, maxTokens = 1200 } = {}) {
-  const key = settings.ai?.key;
-  if (!key) throw new AiError("Connect the AI helper first (Me → AI helper).", "nokey");
-  const body = { model: settings.ai?.model || "openai", messages, max_tokens: maxTokens };
-  if (json) body.response_format = { type: "json_object" };
-  let res;
-  try {
-    res = await fetch(API, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` }, body: JSON.stringify(body) });
-  } catch {
-    throw new AiError("Couldn't reach the AI — check your internet connection.", "net");
-  }
-  if (!res.ok) throw httpError(res.status);
+const hasImage = (messages) => messages.some((m) => Array.isArray(m.content) && m.content.some((c) => c.type === "image_url"));
+
+// Pull the JSON object out of an answer, even if the AI wrapped it in ``` or added a sentence
+function parseJson(text) {
+  const t = text.replace(/```(?:json)?/gi, "").trim();
+  try { return JSON.parse(t); } catch { /* try harder */ }
+  const a = t.indexOf("{"), b = t.lastIndexOf("}");
+  if (a >= 0 && b > a) { try { return JSON.parse(t.slice(a, b + 1)); } catch { /* fall through */ } }
+  return null;
+}
+
+async function tryOne(p, model, messages, json, maxTokens) {
+  const body = { model, messages, max_tokens: maxTokens, temperature: 0.4, ...(p.extra || {}) };
+  if (!/^gemini|^gemma/.test(model)) delete body.reasoning_effort;
+  const res = await fetch(p.url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${p.key}`, ...(p.headers || {}) },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) { const e = new Error("http " + res.status); e.status = res.status; throw e; }
   const data = await res.json();
-  const text = data.choices?.[0]?.message?.content || "";
-  // When the account is out of balance, Pollinations can send its notice back as a normal "answer" with zero usage
-  if (!data.usage?.total_tokens && /more than your balance|top up|complete a quest/i.test(text)) throw httpError(402);
-  if (!json) return text.trim();
-  try { return JSON.parse(text.replace(/^```(json)?|```$/g, "").trim()); }
-  catch { throw new AiError("The AI answer was garbled — please try again.", "parse"); }
+  const text = (data.choices?.[0]?.message?.content || "").trim();
+  if (!text) { const e = new Error("empty"); e.status = 0; throw e; }
+  if (!json) return text;
+  const obj = parseJson(text);
+  if (!obj) { const e = new Error("garbled"); e.status = 0; throw e; }
+  return obj;
+}
+
+async function call(_settings, messages, { json = false, maxTokens = 1200 } = {}) {
+  const list = providers();
+  if (!list.length) throw new AiError("The AI helper is taking a little break right now. Please try again later 🍓", "nokey");
+  countUse();
+  const vision = hasImage(messages);
+  let sawNet = false;
+  for (const pass of [0, 1]) {               // pass 1 ignores cooldowns, as a last try
+    for (const p of list) {
+      if (pass === 0 && isCool(p.name + "|*")) continue;
+      const models = vision ? p.models : [...(p.textModels || []), ...p.models];
+      for (const model of models) {
+        const id = p.name + "|" + model;
+        if (pass === 0 && isCool(id)) continue;
+        try { return await tryOne(p, model, messages, json, maxTokens); }
+        catch (e) {
+          if (e.status === undefined) sawNet = true;                  // network/CORS error
+          if (e.status === 429) coolDown(id, 60_000);                 // busy / free quota used up
+          else if (e.status === 401 || e.status === 403) { coolDown(p.name + "|*", 10 * 60_000); break; } // bad key: skip this service
+          else if (e.status === 404 || e.status === 400) coolDown(id, 30 * 60_000); // model gone / can't do this
+          else if (e.status >= 500) coolDown(id, 30_000);
+          // then try the next model / service
+        }
+      }
+    }
+  }
+  if (sawNet && !navigator.onLine) throw new AiError("Couldn't reach the AI — check your internet connection.", "net");
+  throw new AiError("All of Nib's free AI helpers are busy right now 😴 Try again in a minute.", "busy");
 }
 
 const NUTR_SPEC = `"kcal","sugar","carbs","fat","satFat","protein","fiber" (grams), "sodium","caffeine" (mg), "alcohol" (g)`;
@@ -99,7 +129,7 @@ Return ONLY JSON: {"isFood":bool,"dish":string,"name":string,"emoji":string,"tim
 }
 
 export async function coach(settings, history, summary, today) {
-  const sys = `You are "Nib", the cute, warm health coach inside the Nibble app (you are powered by an OpenAI model via Pollinations). Help the user eat better, control what they want to limit, move more, sleep well and build habits.
+  const sys = `You are "Nib", the cute, warm health coach inside the Nibble app. Help the user eat better, control what they want to limit, move more, sleep well and build habits.
 Personalise everything using their profile and today's log. Match their preferred tone. Keep replies short and friendly (under ~150 words unless they ask for a plan or recipe), use a couple of emojis, use simple markdown lists when helpful.
 Safety: you are not a doctor — for medical decisions (insulin, medication, symptoms) tell them to check with their doctor. Never encourage extreme dieting, very low calories, or skipping meals. If they mention self-harm or an eating disorder crisis, respond with care and encourage reaching out to a trusted adult or a helpline.
 

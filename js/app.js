@@ -71,7 +71,6 @@ function hideSplash() {
 }
 
 async function boot() {
-  ai.captureKeyFromUrl();
   applyTheme();
   D = await store.resume();
   window.addEventListener("hashchange", route);
@@ -82,19 +81,11 @@ async function boot() {
 
 function afterLogin() {
   applyTheme(D.settings.theme);
-  applyPendingKey();
   if (!D.onboarded) return renderQuizIntro();
   if (!D.reminders) { D.reminders = defaultReminders(D.profile); save(); }
   startReminderLoop();
   if (!location.hash || location.hash === "#") location.hash = "#/today";
   route();
-}
-
-function applyPendingKey() {
-  const pending = sessionStorage.getItem(ai.PENDING_KEY);
-  if (!pending || !D) return;
-  D.settings.ai.key = pending; sessionStorage.removeItem(ai.PENDING_KEY); save();
-  setTimeout(() => toast("✨ AI helper connected!"), 300);
 }
 
 // ---------- auth screens
@@ -351,7 +342,7 @@ function shell(title, sub, content, actions = "") {
 const currentRoute = () => (location.hash.replace(/^#\/?/, "").split("/")[0] || "today");
 
 function route() {
-  if (location.hash.includes("api_key=")) { ai.captureKeyFromUrl(); applyPendingKey(); }
+  if (location.hash.includes("api_key=")) { history.replaceState(null, "", location.pathname + "#/me"); }
   if (!D) return renderAuth("login");
   if (!D.onboarded) return renderQuizIntro();
   const r = currentRoute();
@@ -388,7 +379,6 @@ const ACTIONS = {
   logActivity: () => openActivity(),
   dayPrev: () => { const d = keyToDate(viewDate || todayKey()); d.setDate(d.getDate() - 1); viewDate = dateKey(d); renderToday(); },
   dayNext: () => { const d = keyToDate(viewDate || todayKey()); d.setDate(d.getDate() + 1); viewDate = dateKey(d) >= todayKey() ? null : dateKey(d); renderToday(); },
-  connectAi: () => connectAi(),
 };
 
 // ---------- TODAY
@@ -660,7 +650,7 @@ function foodSearch() {
       e.target.disabled = false; e.target.textContent = "🌍 Search 3M+ products online";
     });
     $("#aiFoodBtn")?.addEventListener("click", async (e) => {
-      if (!D.settings.ai.key) return connectAiPrompt();
+      if (!ai.ready()) return connectAiPrompt();
       e.target.disabled = true; e.target.textContent = "Thinking…";
       try {
         const r = await ai.estimateFood(D.settings, ui.foodQuery);
@@ -766,7 +756,7 @@ function foodRecipes() {
   $("#rpBtn").onclick = (e) => recipeFromPhoto(ui.rpImg, $("#rpDesc").value.trim(), $("#rpHealthy").checked, e.target);
   $("#recipeBtn").onclick = async (e) => {
     const req = $("#recipeReq").value.trim() || "a healthy meal I'd love, based on my favourite foods";
-    if (!D.settings.ai.key) return connectAiPrompt();
+    if (!ai.ready()) return connectAiPrompt();
     e.target.disabled = true; e.target.innerHTML = `Cooking up ideas… 🍳`;
     try {
       const r = await ai.makeRecipe(D.settings, req, profileSummary(D));
@@ -854,7 +844,7 @@ function renderScan() {
   const body = $("#scanBody");
   if (!s) {
     body.innerHTML = `
-      ${!D.settings.ai.key ? aiConnectCard("Photo scanning uses an AI helper to recognise food.") : ""}
+      ${!ai.ready() ? aiConnectCard("Photo scanning uses an AI helper to recognise food.") : ""}
       <label class="drop" for="photoIn">
         <div class="big">📸</div><h3>Take or choose a photo</h3>
         <p class="muted" style="margin:0">A meal, a snack, a drink — or a nutrition label / barcode</p>
@@ -905,7 +895,7 @@ async function analyze(note) {
     } catch { /* database unreachable: let the AI try */ }
     toast(`Barcode ${code} isn't in the food database — asking the AI instead`, 3500);
   }
-  if (!D.settings.ai.key) { s.stage = null; renderScan(); return connectAiPrompt(); }
+  if (!ai.ready()) { s.stage = null; renderScan(); return connectAiPrompt(); }
   try {
     const r = await ai.analyzePhoto(D.settings, s.img, profileSummary(D), note);
     s.result = r; s.stage = null;
@@ -1081,7 +1071,7 @@ function openActivity() {
 
 // ---------- COACH (AI chat)
 function renderCoach() {
-  const hasKey = !!D.settings.ai.key;
+  const hasKey = ai.ready();
   const prompts = ["What should I eat for dinner tonight?", "I'm craving sweets 😩 help!", "Make me a 3-day meal plan", "Plan a workout for today", "How am I doing today?", "Healthier version of my favourite food?"];
   shell("Coach Nib", "Your AI health buddy", `
     ${hasKey ? "" : aiConnectCard("Coach Nib needs the AI helper to chat with you.")}
@@ -1103,7 +1093,7 @@ function renderCoach() {
 
 async function sendChat(text) {
   if (ui.chatBusy) return;
-  if (!D.settings.ai.key) return connectAiPrompt();
+  if (!ai.ready()) return connectAiPrompt();
   D.chat.push({ role: "user", content: text });
   ui.chatBusy = true; renderCoach();
   const lg = getLog(), tot = dayTotals(lg);
@@ -1121,25 +1111,12 @@ Today's schedule: ${(D.schedule[dayId()] || []).map((s) => `${s.time} ${s.title}
   if (currentRoute() === "coach") renderCoach();
 }
 
-// ---------- AI connection
+// ---------- AI availability (shared free AI — nothing for people to set up)
 function aiConnectCard(why) {
-  return `<div class="card" style="background:linear-gradient(135deg,var(--primary-soft),var(--surface))">
-    <h3>✨ Turn on the AI helper</h3>
-    <p class="muted">${why} It's free: sign in once with Pollinations (an independent AI service) and Nibble can use it for you.</p>
-    <button class="btn block" data-act="connectAi">Connect AI helper</button></div>`;
+  return `<div class="card soft"><h3>😴 The AI helper is resting</h3><p class="muted" style="margin:0">${why} It'll be back soon — everything else in Nibble works as normal.</p></div>`;
 }
-function connectAiPrompt() {
-  modal(`<h2>✨ Connect the AI helper</h2>
-    <p>Photo scanning, the AI chef and Coach Nib use <b>Pollinations</b> — a free, independent AI service running OpenAI's GPT models.</p>
-    <p class="muted">You'll sign in there (e.g. with GitHub), approve Nibble, and come right back. Your key stays encrypted in your Nibble account.</p>
-    <button class="btn block lg" data-act="connectAi">Connect with Pollinations</button>
-    <button class="btn plain block" data-close style="margin-top:6px">Not now</button>`);
-}
-function connectAi() { store.flush().then(() => (location.href = ai.connectUrl())); }
-function aiError(err) {
-  if (err.code === "auth") { D.settings.ai.key = ""; save(); connectAiPrompt(); }
-  toast(err.message, 3500);
-}
+function connectAiPrompt() { toast("The AI helper is taking a little break — try again later 🍓", 3500); }
+function aiError(err) { toast(err.message, 4000); }
 
 // ---------- ME / settings
 function renderMe() {
@@ -1178,11 +1155,7 @@ function renderMe() {
 
     <section class="card">
       <h3>✨ AI helper</h3>
-      ${s.ai.key ? `<p>✅ Connected to <b>Pollinations</b> (OpenAI GPT model). Used for photo scans, recipes &amp; Coach Nib.</p><button class="btn danger small" id="aiOff">Disconnect</button>`
-        : `<p class="muted">Not connected. Connect a free Pollinations account to unlock photo scanning, the AI chef and Coach Nib.</p><button class="btn" data-act="connectAi">Connect with Pollinations</button>`}
-      <details style="margin-top:12px"><summary class="muted" style="cursor:pointer">Have an API key? Paste it</summary>
-        <div class="row" style="margin-top:8px"><input class="input" id="aiKey" type="password" placeholder="sk_…" autocomplete="off"><button class="btn ghost" id="aiSave">Save</button></div>
-        <small class="muted">Get one at enter.pollinations.ai. It's stored encrypted inside your account.</small></details>
+      <p class="muted" style="margin:0">${ai.ready() ? "✅ On, and free for you — no account or payment needed." : "😴 Resting right now — it'll be back soon."} Nib's photo scans, AI chef and coach use free AI services (Google Gemini, with Groq and OpenRouter as backups). Photos and messages you send to the AI go to these services to get an answer, so please don't send anything private.</p>
     </section>
 
     <section class="card">
@@ -1198,7 +1171,7 @@ function renderMe() {
       <p class="muted" style="font-size:.8rem;margin-top:10px">🔒 Your data is encrypted (AES-256) on this device and can only be unlocked with your password. Use a backup file to move to another device.</p>
     </section>
 
-    <p class="muted center" style="font-size:.78rem">Nibble 🍓 · Food data: built-in + <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> · AI: <a href="https://pollinations.ai" target="_blank" rel="noopener">Pollinations</a><br>Nibble offers general wellness guidance, not medical advice.</p>
+    <p class="muted center" style="font-size:.78rem">Nibble 🍓 · Food data: built-in + <a href="https://world.openfoodfacts.org" target="_blank" rel="noopener">Open Food Facts</a> · AI: free <a href="https://ai.google.dev" target="_blank" rel="noopener">Gemini</a>, <a href="https://groq.com" target="_blank" rel="noopener">Groq</a> &amp; <a href="https://openrouter.ai" target="_blank" rel="noopener">OpenRouter</a> models<br>Nibble offers general wellness guidance, not medical advice.</p>
   `);
 
   $$("[data-theme-set]").forEach((b) => (b.onclick = () => { s.theme = b.dataset.themeSet; applyTheme(s.theme); save(); renderMe(); }));
@@ -1217,8 +1190,6 @@ function renderMe() {
     p.weight = v; D.targets.protein = computeTargets(p).protein;
     save(); renderMe(); toast("Saved ⚖️");
   };
-  $("#aiOff")?.addEventListener("click", () => { s.ai.key = ""; save(); renderMe(); });
-  $("#aiSave").onclick = () => { const k = $("#aiKey").value.trim(); if (!k) return; s.ai.key = k; save(); renderMe(); toast("AI key saved ✨"); };
   $("#exportBtn").onclick = async () => {
     const blob = new Blob([await store.exportBackup()], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `nibble-backup-${todayKey()}.json`; a.click();
@@ -1386,7 +1357,7 @@ function openWater(bottleId) {
         });
       }
       m.querySelector("#wEstimate")?.addEventListener("click", async (e) => {
-        if (!D.settings.ai.key) { close(); return connectAiPrompt(); }
+        if (!ai.ready()) { close(); return connectAiPrompt(); }
         e.target.disabled = true; e.target.textContent = "Looking at your bottle… 👀";
         try {
           const r = await ai.estimateWater(D.settings, { after: st.after, before: st.before, bottleMl: b?.ml, bottleName: b?.name, wasFull: !st.before && st.wasFull });
@@ -1680,7 +1651,7 @@ function openEntry(id) {
 // ---------- Recipe from a photo
 async function recipeFromPhoto(img, desc, healthier, btn) {
   if (!img) return toast("Add a photo first 📷");
-  if (!D.settings.ai.key) return connectAiPrompt();
+  if (!ai.ready()) return connectAiPrompt();
   const label = btn?.textContent;
   if (btn) { btn.disabled = true; btn.textContent = "Reading your photo… 👀"; }
   try {

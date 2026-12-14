@@ -17,7 +17,7 @@ Nibble helps you control what's bad for you — sugar, calories, salt, saturated
 - 💗 **Gentle mode** hides calorie numbers for anyone who wants a kinder relationship with food.
 
 ## AI
-The AI features run on **[Pollinations](https://pollinations.ai)**, an independent AI service that runs OpenAI GPT models. Each user connects their own free Pollinations account with one click ("Connect AI helper"), so no secret API key lives in this website.
+The AI features run on **free** AI services, with nothing for users to set up: **Google Gemini** (main), **Groq** (backup 1) and **OpenRouter's free models** (backup 2). If one is busy or out of free quota, Nibble switches to the next one automatically. The keys are in `js/config.js`; they are free-tier keys with no payment card, so they can never cost money. Each device can make up to 80 AI requests a day so the free allowance is shared fairly.
 
 ## Running it
 It's a static site with no build step. Open it with any static server, e.g. `python3 -m http.server`, or host it on GitHub Pages.
