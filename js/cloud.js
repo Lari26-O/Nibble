@@ -135,3 +135,29 @@ export async function cloudSignOut() {
   clearAuth();
   if (token) request("/auth/v1/logout", { method: "POST", token }).catch(() => {});
 }
+
+// ---------- Reminders as real notifications (Web Push)
+export async function savePushSub(sub, tz, reminders) {
+  await authed("/rest/v1/push_subs?on_conflict=endpoint", {
+    method: "POST",
+    body: { user_id: cloudUid(), endpoint: sub.endpoint, sub, tz, reminders, updated_at: new Date().toISOString() },
+    headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+  });
+}
+export async function deletePushSub(endpoint) {
+  await authed(`/rest/v1/push_subs?endpoint=eq.${encodeURIComponent(endpoint)}`, { method: "DELETE" });
+}
+export async function testPush() {
+  return authed("/functions/v1/push", { method: "POST", body: { action: "test" } });
+}
+
+// ---------- Quick logging from Apple Watch / Siri / widgets
+export async function setQuickToken(tokenHash) {
+  await authed("/rest/v1/rpc/set_quick_token", { method: "POST", body: { token_hash: tokenHash } });
+}
+// Takes everything waiting in the inbox (deleting it in the same step, so two devices never add it twice)
+export async function takeInbox() {
+  return (await authed(`/rest/v1/inbox?user_id=eq.${cloudUid()}&select=id,kind,payload,created_at`, {
+    method: "DELETE", headers: { Prefer: "return=representation" },
+  })) || [];
+}

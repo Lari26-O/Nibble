@@ -7,6 +7,10 @@ export const SUPABASE_URL = "https://vfkrewcfmoqeegirrsya.supabase.co";
 export const SUPABASE_KEY = "sb_publishable_N4ws2thzhILcpRHcMC-P-A_LZ_qvo-l";
 // AI requests go through Nibble's server, which adds the secret keys
 export const AI_PROXY = SUPABASE_URL + "/functions/v1/ai";
+// Reminders that arrive even when the app is closed (public half of the notification key pair)
+export const VAPID_PUBLIC = "BC2HGZ0N9thICpTuNMsmxHFkckx8cYl2TjKu96hS7huC7RqwE00YPLceDieu0phT6z0fCyGTwMY_32yzE_laX30";
+// Quick-log link for Apple Watch / Siri / widgets (Shortcuts app)
+export const QUICK_URL = SUPABASE_URL + "/functions/v1/quick";
 
 export const AI_PROVIDERS = [
   {

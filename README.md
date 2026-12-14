@@ -56,3 +56,8 @@ Recipe photos are real photos from [Wikimedia Commons](https://commons.wikimedia
 ## Third-party code
 
 - Barcode reading on iPhone and other browsers without a built-in reader: [barcode-detector](https://github.com/Sec-ant/barcode-detector) and [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT), served from `js/vendor/`.
+
+## Apple Watch, Siri & widgets
+
+- **Reminders as real notifications**: Reminders → "Turn on notifications". Nibble's server (`supabase/functions/push`, run every 5 minutes by the database scheduler) sends each reminder at its time, even when the app is closed. On iPhone this needs Nibble added to the Home Screen and iOS 16.4+. Notifications also show on a paired Apple Watch.
+- **Quick log with Shortcuts**: Me → "Apple Watch, Siri & widgets" makes personal links (`supabase/functions/quick`). A Shortcut that opens a link can log water or food from the Apple Watch, by voice with Siri, or from a Shortcuts widget on the Home Screen. Items wait in a server inbox and move into the encrypted diary when the app opens. The server stores only a hash of the link's code.

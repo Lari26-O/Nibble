@@ -16,6 +16,8 @@ import { scanBarcodeLive, readBarcodeFromImage, warmUpScanner } from "./scanner.
 import { $, $$, esc, toast, modal, confirmBox, ring, mascot, md, resizeImage } from "./ui.js";
 import { recipeArt } from "./art.js";
 import { defaultReminders, buildReminders, remindersIcs } from "./reminders.js";
+import * as cloud from "./cloud.js";
+import { VAPID_PUBLIC, QUICK_URL } from "./config.js";
 
 const app = $("#app");
 let D = null; // decrypted user data
@@ -86,6 +88,8 @@ function afterLogin() {
   startReminderLoop();
   if (!location.hash || location.hash === "#") location.hash = "#/today";
   route();
+  takeQuickLogs();
+  syncPush(true);
 }
 
 // ---------- auth screens
@@ -344,7 +348,7 @@ function route() {
   updateBadge();
   if (r === "water") { location.replace("#/today"); setTimeout(() => openWater(), 50); return; }
   if (r === "log") { ui.foodTab = "search"; location.replace("#/food"); return; }
-  ({ reminders: renderReminders, today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe, answers: renderAnswers }[r] || renderToday)();
+  ({ reminders: renderReminders, watch: renderWatch, today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe, answers: renderAnswers }[r] || renderToday)();
 }
 
 // global click actions
@@ -1155,6 +1159,7 @@ function renderMe() {
       <h3>👤 Account</h3>
       <div class="stack">
         <a class="btn ghost block" href="#/reminders">🔔 Reminders &amp; app icon</a>
+        <a class="btn ghost block" href="#/watch">⌚ Apple Watch, Siri &amp; widgets</a>
         <a class="btn ghost block" href="#/answers">📝 See &amp; change my quiz answers</a>
         <button class="btn ghost block" id="exportBtn">💾 Download a backup</button>
         <button class="btn ghost block" id="pwBtn">🔑 Change password</button>
@@ -1200,6 +1205,7 @@ function renderMe() {
   $("#logout").onclick = async (e) => {
     e.target.disabled = true; e.target.textContent = "Saving…";
     clearInterval(reminderTimer); navigator.clearAppBadge?.().catch(() => {});
+    await pushOff().catch(() => {});
     await store.logOut(); D = null; viewDate = null; location.hash = ""; renderAuth("login");
   };
   $("#delAcc").onclick = async () => {
@@ -1518,18 +1524,15 @@ function renderReminders() {
     </section>
 
     <section class="card">
-      <h3>📅 Get them even when Nibble is closed</h3>
+      <h3>📅 Or put them in your Calendar</h3>
       <p class="muted">Adds your ${list.length} reminders to your phone's Calendar app as repeating alerts. Your phone does the pinging, so it works any time.</p>
       <button class="btn block" id="addCal" ${list.length ? "" : "disabled"}>📅 Add reminders to my calendar</button>
       <p class="muted" style="font-size:.8rem;margin:8px 0 0">${isIOS() ? "On iPhone tap <b>Add All</b> when Calendar opens. If nothing happens, open Nibble in Safari and tap again." : "Open the downloaded file and choose your calendar app."} Changed your reminders? Delete the old “Nibble reminders” events and add them again.</p>
     </section>
 
-    <section class="card">
-      <h3>📳 Notifications while Nibble is open</h3>
-      ${perm === "granted" ? `<p>✅ On. Nibble pings you at reminder times while it's open or in the background.</p><button class="btn ghost small" id="testNote">Send a test</button>`
-        : perm === "denied" ? `<p class="muted">Notifications are blocked. Turn them on for Nibble in your phone's Settings.</p>`
-        : perm === "unsupported" ? `<p class="muted">${isIOS() ? "Add Nibble to your Home Screen first (see above) to allow notifications." : "This browser doesn't support notifications."}</p>`
-        : `<button class="btn ghost block" id="askNote">Allow notifications</button>`}
+    <section class="card" id="pushCard">
+      <h3>📳 Notifications — even when Nibble is closed</h3>
+      ${pushCardBody(perm)}
     </section>
 
     <section class="card">
@@ -1545,7 +1548,7 @@ function renderReminders() {
       <small class="muted">Times come from your schedule — change them in Plan.</small>
     </section>
 
-    <section class="card soft"><h3>🧩 Home Screen widgets?</h3><p class="muted" style="margin:0">Phones only allow real widgets for apps from the App Store / Play Store. The icon number above is the closest thing for now. If Nibble becomes a store app later, widgets can come with it!</p></section>
+    <a class="card soft row" href="#/watch" style="text-decoration:none;color:inherit"><span style="font-size:1.4rem">⌚</span><span style="flex:1"><b>Apple Watch, Siri &amp; widgets</b><br><small class="muted">Log water or food from your wrist, by voice, or with a Home Screen button</small></span><span class="muted">›</span></a>
     <p class="center"><a class="btn plain small" href="#/me">← Back to Me</a></p>`);
 
   $$("[data-rem]").forEach((c) => (c.onchange = () => { r[c.dataset.rem].on = c.checked; save(); renderReminders(); }));
@@ -1553,10 +1556,18 @@ function renderReminders() {
   $("#logTime")?.addEventListener("change", (e) => { r.log.time = e.target.value || "20:30"; save(); });
   $$("[data-badge]").forEach((b) => (b.onclick = () => { r.badge = b.dataset.badge; save(); updateBadge(); renderReminders(); }));
   $("#addCal")?.addEventListener("click", addToCalendar);
-  $("#askNote")?.addEventListener("click", async () => {
-    try { await Notification.requestPermission(); } catch { /* old Safari */ }
-    if (Notification.permission === "granted") { notify("You're all set! 🍓", "Nibble will remind you at your reminder times."); updateBadge(); }
+  $("#pushOn")?.addEventListener("click", async (e) => {
+    e.target.disabled = true; e.target.textContent = "One sec…";
+    try { await pushOn(); toast("🔔 Reminders are on — even when Nibble is closed!"); updateBadge(); }
+    catch (ex) { toast(ex.message || "Couldn't turn on notifications", 4500); }
     renderReminders();
+  });
+  $("#pushOff")?.addEventListener("click", async () => { await pushOff().catch(() => {}); toast("Notifications turned off on this device"); renderReminders(); });
+  $("#pushTest")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try { const r = await cloud.testPush(); toast(r?.sent ? "📨 Sent! It should pop up in a few seconds" : "Hmm, it didn't go through — try turning notifications off and on again", 4000); }
+    catch (ex) { toast(ex.message, 4000); }
+    e.target.disabled = false;
   });
   $("#testNote")?.addEventListener("click", () => notify("💧 Water break!", "This is what a Nibble reminder looks like."));
 }
@@ -1579,7 +1590,7 @@ async function notify(title, body) {
   } catch { /* notifications unavailable */ }
 }
 
-let reminderTimer = null;
+let reminderTimer = null, ticks = 0;
 function startReminderLoop() {
   clearInterval(reminderTimer);
   const tick = () => {
@@ -1594,13 +1605,198 @@ function startReminderLoop() {
       fired.ids.push(r.id);
       if (r.kind === "water" && waterOf(getLog()) >= waterGoal()) continue;
       toast(`${r.emoji} ${r.title}`, 4000);
-      if (canNotify() && Notification.permission === "granted") notify(`${r.emoji} ${r.title}`, r.body);
+      if (canNotify() && Notification.permission === "granted" && !pushIsOn()) notify(`${r.emoji} ${r.title}`, r.body);
     }
     localStorage.setItem("nibble.fired", JSON.stringify(fired));
     updateBadge();
+    syncPush();
+    if (++ticks % 4 === 0) takeQuickLogs();
   };
   tick();
   reminderTimer = setInterval(tick, 30000);
+}
+
+// ---------- Real notifications (Web Push): Nibble's server sends the reminders at the right times,
+// so they arrive even when the app is closed — and show on a paired Apple Watch like any iPhone notification.
+const PUSH_KEY = "nibble.push"; // { endpoint, uid, sig } for this device
+const canPush = () => "serviceWorker" in navigator && "PushManager" in window && canNotify() && (location.protocol === "https:" || location.hostname === "localhost");
+const pushState = () => { try { return JSON.parse(localStorage.getItem(PUSH_KEY) || "null"); } catch { return null; } };
+const pushIsOn = () => { const p = pushState(); return !!p && p.uid === cloud.cloudUid() && canNotify() && Notification.permission === "granted"; };
+const pushTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"; } catch { return "UTC"; } };
+const remindersForServer = () => buildReminders(D).map(({ id, time, kind, emoji, title, body, days }) => ({ id, time, kind, emoji, title, body, days }));
+function vapidKey() {
+  const b = atob(VAPID_PUBLIC.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((VAPID_PUBLIC.length + 3) % 4));
+  return Uint8Array.from(b, (c) => c.charCodeAt(0));
+}
+async function swReg() {
+  let reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) reg = await navigator.serviceWorker.register("sw.js");
+  return navigator.serviceWorker.ready.then(() => reg);
+}
+function pushCardBody(perm) {
+  if (pushIsOn()) return `<p>✅ <b>On for this device.</b> Nibble's server sends your reminders at the right time, even when the app is closed.${isIOS() ? " They also show on your Apple Watch ⌚ (when your iPhone is locked)." : ""}</p>
+    <div class="row"><button class="btn ghost small" id="pushTest">Send a test</button><button class="btn plain small" id="pushOff">Turn off</button></div>`;
+  if (perm === "denied") return `<p class="muted">Notifications are blocked for Nibble. ${isIOS() ? "Turn them on in iPhone Settings → Notifications → Nibble." : "Allow them in your browser's site settings."}</p>`;
+  if (!canPush()) return `<p class="muted">${isIOS() ? (isInstalled() ? "Your iPhone needs iOS 16.4 or newer for this — update in Settings → General → Software Update." : "On iPhone, add Nibble to your Home Screen first (see above), then open it from the 🍓 icon and come back here.") : "This browser can't receive notifications."}</p>`;
+  return `<p class="muted">Get your reminders as real notifications — on your phone's lock screen${isIOS() ? " and your Apple Watch ⌚" : ""} — even when Nibble is closed.</p>
+    <button class="btn block" id="pushOn">🔔 Turn on notifications</button>`;
+}
+async function pushOn() {
+  if (!canPush()) throw new Error("This device can't receive notifications here.");
+  if (!cloud.signedIn()) throw new Error("Please go online and log in again first.");
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") throw new Error("Notifications weren't allowed.");
+  const reg = await swReg();
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await Promise.race([
+    reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: vapidKey() }),
+    new Promise((_, no) => setTimeout(() => no(new Error("Your phone's notification service didn't answer — check your internet and try again.")), 20000)),
+  ]);
+  const rem = remindersForServer();
+  await cloud.savePushSub(sub.toJSON(), pushTz(), rem);
+  localStorage.setItem(PUSH_KEY, JSON.stringify({ endpoint: sub.endpoint, uid: cloud.cloudUid(), sig: JSON.stringify([pushTz(), rem]) }));
+}
+async function pushOff() {
+  const p = pushState();
+  localStorage.removeItem(PUSH_KEY);
+  if (!p || !("serviceWorker" in navigator)) return;
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = await reg?.pushManager?.getSubscription();
+  await cloud.deletePushSub(p.endpoint).catch(() => {});
+  await sub?.unsubscribe().catch(() => {});
+}
+// Keeps the server's copy of your reminder times up to date (times change with your schedule)
+let pushSyncing = false;
+async function syncPush(force) {
+  const p = pushState();
+  if (!D || !p || pushSyncing || !navigator.onLine) return;
+  if (p.uid !== cloud.cloudUid()) { localStorage.removeItem(PUSH_KEY); return; }
+  const rem = remindersForServer(), sig = JSON.stringify([pushTz(), rem]);
+  if (!force && sig === p.sig) return;
+  pushSyncing = true;
+  try {
+    const sub = await (await navigator.serviceWorker.getRegistration())?.pushManager?.getSubscription();
+    if (!sub) { localStorage.removeItem(PUSH_KEY); return; }
+    await cloud.savePushSub(sub.toJSON(), pushTz(), rem);
+    localStorage.setItem(PUSH_KEY, JSON.stringify({ ...p, endpoint: sub.endpoint, sig }));
+  } catch { /* try again on the next tick */ } finally { pushSyncing = false; }
+}
+
+// ---------- Quick logs from Apple Watch / Siri / Home Screen widgets (Shortcuts app)
+// The shortcut calls Nibble's server with a personal link; the item waits in an inbox until the
+// app opens, then it's moved into the encrypted diary here.
+let takingQuick = false;
+async function takeQuickLogs() {
+  if (!D || takingQuick || !cloud.signedIn() || !navigator.onLine || !D.quickToken) return;
+  takingQuick = true;
+  try {
+    const items = await cloud.takeInbox();
+    if (!items.length) return;
+    for (const it of items.sort((a, b) => a.id - b.id)) {
+      const pl = it.payload || {}, at = pl.at || Date.parse(it.created_at) || Date.now();
+      const when = new Date(at), lg = getLog(dateKey(when));
+      if (it.kind === "water" && pl.ml > 0) {
+        (lg.drinks ||= []).push({ id: uid(), ml: Math.round(pl.ml), label: pl.label || "Quick log", emoji: "⌚", time: at });
+      } else if (it.kind === "food" && pl.name) {
+        const m = when.getHours() * 60 + when.getMinutes();
+        const meal = m < 630 ? "breakfast" : m < 900 ? "lunch" : m < 1050 ? "snack" : m < 1260 ? "dinner" : "snack";
+        lg.entries.push({ id: uid(), name: String(pl.name).slice(0, 80), emoji: "🍽️", serving: "⌚ quick log", qty: 1, meal, time: at, n: { kcal: pl.kcal || 0 }, tags: [], quick: true });
+      }
+    }
+    save();
+    toast(`⌚ Added ${items.length} quick log${items.length > 1 ? "s" : ""} from your watch / Siri`, 3500);
+    if (!document.querySelector(".modal") && !["INPUT", "TEXTAREA"].includes(document.activeElement?.tagName)) route();
+  } catch { /* offline: try again later */ } finally { takingQuick = false; }
+}
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") takeQuickLogs(); });
+
+async function sha256Hex(s) {
+  const h = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+  return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function makeQuickToken() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  const token = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  await cloud.setQuickToken(await sha256Hex(token));
+  D.quickToken = token; save();
+}
+const quickLink = (params) => `${QUICK_URL}?t=${encodeURIComponent(D.quickToken)}&${params}`;
+
+function renderWatch() {
+  const has = !!D.quickToken;
+  const bottle = (D.bottles || [])[0];
+  const links = has ? [
+    ["💧", "A glass of water (250 ml)", quickLink("water=250")],
+    ...(bottle ? [["🥤", `My ${esc(bottle.name)} (${mlLabel(bottle.ml)})`, quickLink(`water=${Math.round(bottle.ml)}&label=${encodeURIComponent(bottle.name)}`)]] : [["🍶", "A water bottle (500 ml)", quickLink("water=500")]]),
+    ["🍽️", "A food (put its name at the end)", quickLink("food=")],
+  ] : [];
+  const step = (n, html) => `<div class="row" style="align-items:flex-start;gap:10px;margin:8px 0"><span class="pill" style="min-width:26px;justify-content:center">${n}</span><span style="flex:1">${html}</span></div>`;
+  shell("Watch, Siri & widgets", "Log from your wrist or your voice", `
+    <section class="card hero">${mascot("happy")}<div><h3 style="margin:0">⌚ Nibble on your wrist</h3><p class="muted" style="margin:4px 0 0">Apple Watch can't open websites, so Nibble works with it in two ways:</p></div></section>
+
+    <section class="card">
+      <h3>🔔 1. Reminders on your watch</h3>
+      <p class="muted" style="margin-bottom:8px">${pushIsOn() ? "✅ Already on! When your iPhone is locked, Nibble's reminders tap you on the wrist." : "Turn on notifications and your reminders show on your Apple Watch automatically (when your iPhone is locked)."}</p>
+      ${pushIsOn() ? "" : `<a class="btn ghost block" href="#/reminders">Turn on notifications</a>`}
+    </section>
+
+    <section class="card">
+      <h3>⚡ 2. Quick log with Shortcuts</h3>
+      <p class="muted">Apple's free <b>Shortcuts</b> app can send water or food to Nibble with one tap — from your <b>Apple Watch</b>, by asking <b>Siri</b>, or with a <b>widget</b> on your Home Screen. It lands in your diary next time you open Nibble.</p>
+      ${has ? `<p style="margin:8px 0 4px"><b>Your personal links</b> <small class="muted">(keep them private — anyone with one can add to your diary)</small></p>
+        ${links.map(([e, l, u], i) => `<div class="card soft" style="padding:10px 12px;margin:8px 0"><div class="row"><span style="font-size:1.3rem">${e}</span><b style="flex:1">${l}</b><button class="btn small" data-copy="${i}">Copy</button></div><input class="input" readonly value="${esc(u)}" style="margin-top:6px;font-size:.75rem;padding:6px 8px" data-link="${i}"></div>`).join("")}
+        <div class="row" style="margin-top:6px"><button class="btn ghost small" id="qTest">Try it (adds 250 ml)</button><button class="btn plain small" id="qNew">Make new links</button></div>`
+      : `<button class="btn block" id="qMake">✨ Make my quick-log links</button>`}
+    </section>
+
+    ${has ? `<section class="card">
+      <h3>🛠️ Set it up (2 minutes, on your iPhone)</h3>
+      ${step(1, `Tap <b>Copy</b> next to a link above.`)}
+      ${step(2, `Open the <b>Shortcuts</b> app → tap <b>+</b> (top right).`)}
+      ${step(3, `Search for the action <b>Get Contents of URL</b> and add it. Tap “URL” and <b>paste</b> your link.`)}
+      ${step(4, `Add the action <b>Show Result</b> (so you see “💧 Added 250 ml…”).`)}
+      ${step(5, `Tap the name at the top → call it something like <b>Nibble water</b>. Tap <b>ⓘ</b> and turn on <b>Show on Apple Watch</b>.`)}
+      ${step(6, `Done! Now you can:`)}
+      <ul style="margin:0 0 0 36px;padding-left:16px">
+        <li>⌚ Open <b>Shortcuts</b> on your Apple Watch and tap it (you can also add it as a watch-face complication)</li>
+        <li>🗣️ Say <b>“Hey Siri, Nibble water”</b></li>
+        <li>🧩 Long-press your Home Screen → <b>Edit</b> → <b>Add Widget</b> → <b>Shortcuts</b> for a one-tap widget</li>
+      </ul>
+      <hr>
+      <h3>🍽️ Logging food by voice</h3>
+      ${step("a", `Make a new shortcut and add <b>Dictate Text</b> first.`)}
+      ${step("b", `Add <b>Get Contents of URL</b> with the <b>food</b> link, and right after <code>food=</code> insert the <b>Dictated Text</b> variable.`)}
+      ${step("c", `Add <b>Show Result</b>, name it <b>Nibble food</b>, and turn on <b>Show on Apple Watch</b>. Say “Hey Siri, Nibble food” → “banana”.`)}
+      <p class="muted" style="font-size:.8rem;margin:8px 0 0">Foods logged this way have no nutrition info yet — tap them in Today to add details. Tip: add <code>&amp;kcal=95</code> to the link to include calories.</p>
+    </section>` : ""}
+
+    <section class="card soft"><h3>🧩 Why not a “real” widget?</h3><p class="muted" style="margin:0">Real widgets and watch apps only come with apps from the App Store. Nibble is a web app, so Shortcuts widgets and notifications are the best way to get it on your Home Screen and wrist.</p></section>
+    <p class="center"><a class="btn plain small" href="#/me">← Back to Me</a></p>`);
+
+  const make = async (btn) => {
+    if (!cloud.signedIn()) return toast("Please go online and log in again first", 3500);
+    btn.disabled = true;
+    try { await makeQuickToken(); toast("✨ Your links are ready!"); renderWatch(); }
+    catch (ex) { btn.disabled = false; toast(ex.message || "Couldn't make the links — check your internet", 4000); }
+  };
+  $("#qMake")?.addEventListener("click", (e) => make(e.target));
+  $("#qNew")?.addEventListener("click", async (e) => {
+    if (await confirmBox("Make new links?", "Your old links and the shortcuts that use them will stop working. You'll need to paste the new link into your shortcuts.", "Make new links")) make(e.target);
+  });
+  $$("[data-copy]").forEach((b) => (b.onclick = async () => {
+    const inp = $(`[data-link="${b.dataset.copy}"]`);
+    try { await navigator.clipboard.writeText(inp.value); } catch { inp.select(); document.execCommand?.("copy"); }
+    b.textContent = "Copied ✓"; setTimeout(() => (b.textContent = "Copy"), 1500);
+  }));
+  $("#qTest")?.addEventListener("click", async (e) => {
+    e.target.disabled = true;
+    try {
+      const res = await fetch(links[0][2]);
+      toast(await res.text(), 3500);
+      if (res.ok) setTimeout(takeQuickLogs, 400);
+    } catch { toast("Couldn't reach Nibble's server — check your internet", 3500); }
+    e.target.disabled = false;
+  });
 }
 
 function updateBadge() {
