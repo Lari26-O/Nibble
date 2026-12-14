@@ -48,3 +48,7 @@ Recipe photos are real photos from [Wikimedia Commons](https://commons.wikimedia
 - Green Power Smoothie: [Joanna Slodownik from secaucus, nj, USA](https://commons.wikimedia.org/wiki/File:Green_smoothie.jpg) · CC BY 2.0
 - Baked Sweet Potato Fries: [JamesTheLaptop](https://commons.wikimedia.org/wiki/File:A_tray_of_sweet_potato_fries.jpg) · CC0
 - Chicken & Veggie Soup: [Cajsa Lilliehook from Portland](https://commons.wikimedia.org/wiki/File:Chicken_Vegetable_Soup_(8731954951).jpg) · CC BY-SA 2.0
+
+## Third-party code
+
+- Barcode reading on iPhone and other browsers without a built-in reader: [barcode-detector](https://github.com/Sec-ant/barcode-detector) and [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) (MIT), served from `js/vendor/`.

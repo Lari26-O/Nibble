@@ -280,3 +280,10 @@ input[type=range] { width: 100%; accent-color: var(--c-sky); }
 .ans .q b { display: block; font-size: .93rem; }
 .ans .v { color: var(--primary); font-weight: 800; font-size: .9rem; }
 .item .body small.note { color: var(--primary); font-weight: 700; white-space: normal; margin-top: 2px; }
+
+/* Barcode camera */
+.bc-cam { position: relative; border-radius: 18px; overflow: hidden; background: #000; aspect-ratio: 4 / 3; }
+.bc-cam video { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bc-box { position: absolute; inset: 20% 8%; border: 3px solid rgba(255, 255, 255, .9); border-radius: 14px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .35); }
+.bc-box i { position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: var(--primary); box-shadow: 0 0 10px var(--primary); animation: bc-line 1.6s ease-in-out infinite; }
+@keyframes bc-line { 0%, 100% { transform: translateY(-34px); } 50% { transform: translateY(34px); } }

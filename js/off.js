@@ -16,7 +16,8 @@ function toFood(p) {
   if (/meat|chicken|beef|pork|ham|sausage/.test(cats)) tags.push("meat", "animal");
   return {
     id: "off" + (p.code || Math.random()),
-    name: [p.product_name, p.brands?.split(",")[0]].filter(Boolean).join(" · ") || "Unnamed product",
+    name: (() => { const n = (p.product_name || "").trim(), br = (p.brands || "").split(",")[0].trim();
+      return (br && !n.toLowerCase().includes(br.toLowerCase()) ? `${n} · ${br}` : n) || br || "Unnamed product"; })(),
     emoji: "🛒",
     serving: hasServing ? p.serving_size || "1 serving" : "100 g",
     image: p.image_small_url,
@@ -38,9 +39,21 @@ export async function searchOFF(term) {
   return (j.products || []).filter((p) => p.product_name && p.nutriments && p.nutriments["energy-kcal_100g"] != null).map(toFood);
 }
 
-export async function barcodeOFF(code) {
+async function lookupCode(code) {
   const res = await fetch(`${BASE}/api/v2/product/${encodeURIComponent(code)}.json?fields=${FIELDS}`);
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error("Food database is busy — try again.");
   const j = await res.json();
-  if (j.status !== 1) return null;
-  return toFood({ ...j.product, code });
+  return j.status === 1 && j.product ? toFood({ ...j.product, code }) : null;
+}
+
+// Barcodes can be written several ways (UPC-A 12 digits = EAN-13 with a leading 0), so try the common variants
+export async function barcodeOFF(raw) {
+  const code = String(raw).replace(/\D/g, "");
+  const tries = [code];
+  if (code.length === 12) tries.push("0" + code);
+  if (code.length === 13 && code.startsWith("0")) tries.push(code.slice(1));
+  if (code.length < 8) tries.push(code.padStart(8, "0"), code.padStart(13, "0"));
+  for (const c of [...new Set(tries)]) { const f = await lookupCode(c); if (f) return f; }
+  return null;
 }

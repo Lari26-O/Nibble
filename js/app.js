@@ -12,6 +12,7 @@ import {
 } from "./health.js";
 import * as ai from "./ai.js";
 import { searchOFF, barcodeOFF } from "./off.js";
+import { scanBarcodeLive, readBarcodeFromImage, warmUpScanner } from "./scanner.js";
 import { $, $$, esc, toast, modal, confirmBox, ring, mascot, md, resizeImage } from "./ui.js";
 import { recipeArt } from "./art.js";
 import { defaultReminders, buildReminders, remindersIcs } from "./reminders.js";
@@ -636,8 +637,9 @@ function foodSearch() {
     <div class="card"><ul class="list" id="foodList"></ul><div id="moreSearch"></div></div>
     <div class="card soft">
       <h3>🛒 Packaged food?</h3>
-      <p class="muted" style="margin-bottom:8px">Type the barcode number from the package to get the exact label info.</p>
-      <div class="row"><input class="input" id="barcode" inputmode="numeric" placeholder="e.g. 5449000000996"><button class="btn" id="barcodeBtn">Find</button></div>
+      <p class="muted" style="margin-bottom:8px">Scan the barcode to get the exact label info — or type the numbers under it.</p>
+      <button class="btn block" id="scanCodeBtn" style="margin-bottom:10px">📦 Scan a barcode</button>
+      <div class="row"><input class="input" id="barcode" inputmode="numeric" placeholder="e.g. 5449000000996"><button class="btn ghost" id="barcodeBtn">Find</button></div>
     </div>`;
   const draw = () => {
     const q = ui.foodQuery.trim().toLowerCase();
@@ -672,16 +674,39 @@ function foodSearch() {
   draw();
   $("#foodQ").oninput = (e) => { ui.foodQuery = e.target.value; draw(); };
   $$("[data-cat]").forEach((b) => (b.onclick = () => { ui.foodCat = b.dataset.cat; $$("[data-cat]").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
+  warmUpScanner();
+  $("#scanCodeBtn").onclick = () => scanAndOpen();
   $("#barcodeBtn").onclick = async () => {
     const code = $("#barcode").value.replace(/\D/g, "");
     if (code.length < 6) return toast("Enter the numbers under the barcode");
     $("#barcodeBtn").textContent = "…";
-    try {
-      const f = await barcodeOFF(code);
-      if (!f) toast("Product not found 😕"); else { ui.lastResults = [f]; openFood(f); }
-    } catch { toast("Couldn't reach the food database"); }
+    await lookupBarcode(code);
     $("#barcodeBtn").textContent = "Find";
   };
+}
+
+// Scan with the camera, then look the product up
+async function scanAndOpen() {
+  const code = await scanBarcodeLive();
+  if (code) await lookupBarcode(code);
+}
+
+async function lookupBarcode(code) {
+  toast(`🔎 Looking up ${code}…`, 8000);
+  try {
+    const f = await barcodeOFF(code);
+    document.querySelector(".toast")?.remove();
+    if (!f) { productNotFound(code); return false; }
+    ui.lastResults = [f]; openFood(f); return true;
+  } catch { toast("Couldn't reach the food database — check your internet", 3500); return false; }
+}
+
+function productNotFound(code) {
+  modal(`<h2>😕 Not in the food database</h2>
+    <p class="muted">Barcode <b>${esc(code)}</b> isn't in Open Food Facts yet (it's a free database that people fill in, so some products are missing).</p>
+    <p class="muted">You can search the product by name, or snap the food or its nutrition label for the AI.</p>
+    <div class="row" style="margin-top:14px"><button class="btn ghost block" data-close>OK</button><button class="btn block" id="nfSearch">Search by name</button></div>`,
+  (m, close) => { m.querySelector("#nfSearch").onclick = () => { close(); ui.foodTab = "search"; location.hash = "#/food"; renderFood(); setTimeout(() => $("#foodQ")?.focus(), 50); }; });
 }
 
 const normN = (n = {}) => Object.fromEntries(["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine", "alcohol"].map((k) => [k, Math.max(0, +n[k] || 0)]));
@@ -835,10 +860,13 @@ function renderScan() {
         <p class="muted" style="margin:0">A meal, a snack, a drink — or a nutrition label / barcode</p>
       </label>
       <input type="file" id="photoIn" accept="image/*" capture="environment" class="sr">
+      <button class="btn ghost block" id="scanBarcode" style="margin-top:12px">📦 Scan a barcode instead</button>
       <div class="card soft" style="margin-top:14px">
         <h3>How it works</h3>
         <ol style="margin:0;padding-left:20px"><li>Snap your food (good light helps!)</li><li>Nibble finds each item and estimates sugar, calories &amp; more</li><li>You get a personal "should I eat this?" answer and can log it in one tap</li></ol>
       </div>`;
+    warmUpScanner();
+    $("#scanBarcode").onclick = () => scanAndOpen();
     $("#photoIn").onchange = async (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -867,17 +895,16 @@ function renderScan() {
 async function analyze(note) {
   const s = ui.scanState;
   s.stage = "loading"; renderScan();
-  // 1) Try barcode detection (supported on many Android/Chrome devices)
-  try {
-    if ("BarcodeDetector" in window) {
-      const bmp = await createImageBitmap(s.file);
-      const codes = await new window.BarcodeDetector({ formats: ["ean_13", "ean_8", "upc_a", "upc_e"] }).detect(bmp);
-      if (codes[0]) {
-        const f = await barcodeOFF(codes[0].rawValue);
-        if (f) { ui.scanState = null; renderScan(); ui.lastResults = [f]; openFood(f); return; }
-      }
-    }
-  } catch { /* fall through to AI */ }
+  // 1) Is there a barcode in the photo? (works on iPhone and Android)
+  let code = null;
+  try { code = await readBarcodeFromImage(s.file); } catch { /* no reader: fall through to AI */ }
+  if (code) {
+    try {
+      const f = await barcodeOFF(code);
+      if (f) { ui.scanState = null; renderScan(); ui.lastResults = [f]; openFood(f); return; }
+    } catch { /* database unreachable: let the AI try */ }
+    toast(`Barcode ${code} isn't in the food database — asking the AI instead`, 3500);
+  }
   if (!D.settings.ai.key) { s.stage = null; renderScan(); return connectAiPrompt(); }
   try {
     const r = await ai.analyzePhoto(D.settings, s.img, profileSummary(D), note);

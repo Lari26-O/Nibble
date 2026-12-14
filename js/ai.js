@@ -46,6 +46,8 @@ async function call(settings, messages, { json = false, maxTokens = 1200 } = {})
   if (!res.ok) throw httpError(res.status);
   const data = await res.json();
   const text = data.choices?.[0]?.message?.content || "";
+  // When the account is out of balance, Pollinations can send its notice back as a normal "answer" with zero usage
+  if (!data.usage?.total_tokens && /more than your balance|top up|complete a quest/i.test(text)) throw httpError(402);
   if (!json) return text.trim();
   try { return JSON.parse(text.replace(/^```(json)?|```$/g, "").trim()); }
   catch { throw new AiError("The AI answer was garbled — please try again.", "parse"); }
