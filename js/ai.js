@@ -37,7 +37,7 @@ function parseJson(text) {
 }
 
 async function tryOne(p, model, messages, json, maxTokens) {
-  const body = { model, messages, max_tokens: maxTokens, temperature: 0.4, ...(p.extra || {}) };
+  const body = { model, messages, max_tokens: Math.max(maxTokens, p.minTokens || 0), temperature: 0.4, ...(p.extra || {}) };
   if (!/^gemini|^gemma/.test(model)) delete body.reasoning_effort;
   const res = await fetch(p.url, {
     method: "POST",
@@ -69,7 +69,7 @@ async function call(_settings, messages, { json = false, maxTokens = 1200 } = {}
         if (pass === 0 && isCool(id)) continue;
         try { return await tryOne(p, model, messages, json, maxTokens); }
         catch (e) {
-          if (e.status === undefined) sawNet = true;                  // network/CORS error
+          if (e.status === undefined) { sawNet = true; coolDown(p.name + "|*", 60_000); break; } // can't reach this service: skip it for a minute
           if (e.status === 429) coolDown(id, 60_000);                 // busy / free quota used up
           else if (e.status === 401 || e.status === 403) { coolDown(p.name + "|*", 10 * 60_000); break; } // bad key: skip this service
           else if (e.status === 404 || e.status === 400) coolDown(id, 30 * 60_000); // model gone / can't do this
