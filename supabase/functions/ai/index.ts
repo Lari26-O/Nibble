@@ -22,13 +22,15 @@ const PROVIDERS: Record<string, { url: string; key: string | undefined; models: 
 };
 
 const ORIGINS = ["https://lari26-o.github.io", "http://localhost:8765"];
+// Nibble's second home on Cloudflare Pages (e.g. https://nibble.pages.dev, plus its preview addresses)
+const okOrigin = (o: string) => ORIGINS.includes(o) || /^https:\/\/([a-z0-9-]+\.)?nibble[a-z0-9-]*\.pages\.dev$/.test(o);
 const DAILY_LIMIT = 150;
 const MAX_BODY = 6_000_000; // ~6 MB (photos are resized before sending)
 
 function cors(req: Request) {
   const o = req.headers.get("origin") || "";
   return {
-    "Access-Control-Allow-Origin": ORIGINS.includes(o) ? o : ORIGINS[0],
+    "Access-Control-Allow-Origin": okOrigin(o) ? o : ORIGINS[0],
     "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",

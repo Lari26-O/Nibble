@@ -10,9 +10,11 @@ const ANON = Deno.env.get("SUPABASE_ANON_KEY")!;
 webpush.setVapidDetails("https://lari26-o.github.io/Nibble/", Deno.env.get("VAPID_PUBLIC")!, Deno.env.get("VAPID_PRIVATE")!);
 
 const ORIGINS = ["https://lari26-o.github.io", "http://localhost:8765"];
+// Nibble's second home on Cloudflare Pages (e.g. https://nibble.pages.dev, plus its preview addresses)
+const okOrigin = (o: string) => ORIGINS.includes(o) || /^https:\/\/([a-z0-9-]+\.)?nibble[a-z0-9-]*\.pages\.dev$/.test(o);
 const cors = (req: Request) => {
   const o = req.headers.get("origin") || "";
-  return { "Access-Control-Allow-Origin": ORIGINS.includes(o) ? o : ORIGINS[0], "Access-Control-Allow-Headers": "authorization, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS", Vary: "Origin" };
+  return { "Access-Control-Allow-Origin": okOrigin(o) ? o : ORIGINS[0], "Access-Control-Allow-Headers": "authorization, apikey, content-type", "Access-Control-Allow-Methods": "POST, OPTIONS", Vary: "Origin" };
 };
 const json = (req: Request, status: number, obj: unknown) => new Response(JSON.stringify(obj), { status, headers: { ...cors(req), "Content-Type": "application/json" } });
 
