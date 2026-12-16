@@ -348,7 +348,7 @@ function route() {
   updateBadge();
   if (r === "water") { location.replace("#/today"); setTimeout(() => openWater(), 50); return; }
   if (r === "log") { ui.foodTab = "search"; location.replace("#/food"); return; }
-  ({ reminders: renderReminders, watch: renderWatch, today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe, answers: renderAnswers }[r] || renderToday)();
+  ({ reminders: renderReminders, watch: renderWatch, weight: renderWeight, today: renderToday, food: renderFood, scan: renderScan, plan: renderPlan, coach: renderCoach, me: renderMe, answers: renderAnswers }[r] || renderToday)();
 }
 
 // global click actions
@@ -429,7 +429,8 @@ function renderToday() {
   <section class="card">
     <div class="card-head"><h3>🎯 Today's limits</h3><a class="btn plain small" href="#/me">Edit</a></div>
     <div class="rings">${rings || `<p class="muted">Pick what to control in Me.</p>`}</div>
-    <div class="row" style="margin-top:14px"><button class="btn block" data-act="logFood">＋ Log food</button><a class="btn ghost block" href="#/scan">📷 Scan a meal</a></div>
+    <div class="row" style="margin-top:14px"><button class="btn block" data-act="logFood">＋ Log food</button><label class="btn ghost block" for="quickSnap" style="cursor:pointer">📸 Snap &amp; log</label></div>
+    <input type="file" id="quickSnap" accept="image/*" capture="environment" class="sr">
   </section>
 
   <section class="card">
@@ -438,6 +439,8 @@ function renderToday() {
   </section>
 
   ${waterCard(lg)}
+
+  ${isToday ? weightCard() : ""}
 
   <section class="card">
     <div class="card-head"><h3>🌱 Good stuff</h3></div>
@@ -459,6 +462,17 @@ function renderToday() {
 
   <section class="card soft"><h3>💡 Tip of the day</h3><p style="margin:0">${tipOfDay()}</p></section>
   `);
+  $("#quickSnap")?.addEventListener("change", (e) => startPhotoScan(e.target.files[0], true));
+}
+
+// A photo was taken: go to the Scan page and (when auto) start looking right away
+async function startPhotoScan(file, auto) {
+  if (!file) return;
+  try {
+    const [img, thumb] = await Promise.all([resizeImage(file), resizeImage(file, 160)]);
+    ui.scanState = { img, thumb, file, auto };
+    if (currentRoute() === "scan") renderScan(); else location.hash = "#/scan";
+  } catch (err) { toast(err.message); }
 }
 
 function pickMsg(lg, tot) {
@@ -854,17 +868,10 @@ function renderScan() {
       </div>`;
     warmUpScanner();
     $("#scanBarcode").onclick = () => scanAndOpen();
-    $("#photoIn").onchange = async (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      try {
-        const dataUrl = await resizeImage(file);
-        ui.scanState = { img: dataUrl, file };
-        renderScan();
-      } catch (err) { toast(err.message); }
-    };
+    $("#photoIn").onchange = (e) => startPhotoScan(e.target.files[0], false);
     return;
   }
+  if (s.auto && !s.stage && !s.result) { s.auto = false; analyze(""); return; }
   if (s.stage === "loading") {
     body.innerHTML = `<div class="card center"><img class="preview" src="${s.img}" alt="Your photo"><div class="spinner"></div><p><b>Nib is looking closely…</b></p><p class="muted">Identifying foods and estimating nutrition</p></div>`;
     return;
@@ -933,7 +940,7 @@ function drawScanResult(body, s) {
     const meal = $("#scanMeal").value;
     const picked = $$("[data-pick]").filter((c) => c.checked).map((c) => items[+c.dataset.pick]);
     if (!picked.length) return toast("Pick at least one item");
-    picked.forEach((it) => logEntry(it, 1, meal, viewDate || todayKey()));
+    picked.forEach((it) => logEntry(it, 1, meal, viewDate || todayKey(), s.thumb ? { image: s.thumb, fromPhoto: true } : {}));
     ui.scanState = null;
     toast(`Logged ${picked.length} item${picked.length > 1 ? "s" : ""} ✨`);
     location.hash = "#/today";
@@ -1138,12 +1145,7 @@ function renderMe() {
       <p class="muted" style="font-size:.8rem;margin-top:8px">Recommended limits are based on your answers and general health guidelines (WHO / dietary guidelines). If your doctor gave you numbers, use theirs.</p>
     </section>
 
-    <section class="card">
-      <h3>⚖️ Weight</h3>
-      ${lastW ? `<p>Latest: <b>${showWeight(lastW.kg)}</b> <small class="muted">(${lastW.date})</small>${p.goalWeight ? ` · goal ${showWeight(p.goalWeight)}` : ""}</p>` : ""}
-      ${D.weights.length > 1 ? weightSpark() : ""}
-      <div class="row"><input class="input" id="wIn" type="number" step="0.1" placeholder="${imperial() ? "lb" : "kg"}" style="max-width:140px"><button class="btn ghost" id="wAdd">Add</button></div>
-    </section>
+    <a class="card row" href="#/weight" style="text-decoration:none;color:inherit"><span style="font-size:1.6rem">⚖️</span><span style="flex:1"><b>My weight</b><br><small class="muted">${lastW ? `${showWeight(lastW.kg)} · ${niceDate(lastW.date)}` : "Track your weigh-ins and see your trend"}</small></span><span class="muted">›</span></a>
 
     <section class="card">
       <h3>💗 Gentle mode</h3>
@@ -1181,13 +1183,6 @@ function renderMe() {
   $$("[data-target]").forEach((i) => (i.onchange = () => { D.targets[i.dataset.target] = Math.max(0, +i.value || 0); save(); toast("Updated"); }));
   $("#resetTargets").onclick = () => { D.targets = computeTargets(p); save(); renderMe(); toast("Back to recommended"); };
   $("#gentle").onchange = (e) => { s.gentle = e.target.checked; save(); };
-  $("#wAdd").onclick = () => {
-    let v = +$("#wIn").value; if (!v) return;
-    if (imperial()) v = Math.round((v / 2.20462) * 10) / 10;
-    D.weights = D.weights.filter((w) => w.date !== todayKey()); D.weights.push({ date: todayKey(), kg: v });
-    p.weight = v; D.targets.protein = computeTargets(p).protein;
-    save(); renderMe(); toast("Saved ⚖️");
-  };
   $("#exportBtn").onclick = async () => {
     const blob = new Blob([await store.exportBackup()], { type: "application/json" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `nibble-backup-${todayKey()}.json`; a.click();
@@ -1216,12 +1211,124 @@ function renderMe() {
   };
 }
 
-function weightSpark() {
-  const ws = D.weights.slice(-12), min = Math.min(...ws.map((w) => w.kg)), max = Math.max(...ws.map((w) => w.kg)), span = max - min || 1;
-  const pts = ws.map((w, i) => `${(i / (ws.length - 1)) * 300},${70 - ((w.kg - min) / span) * 60}`).join(" ");
-  return `<svg viewBox="0 0 300 80" style="width:100%;height:80px;margin-bottom:10px"><polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+// ---------- WEIGHT: weigh-ins, trend chart, goal
+const niceDate = (k) => keyToDate(k).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+const sortedWeights = () => [...(D.weights || [])].sort((a, b) => a.date.localeCompare(b.date));
+const kgIn = (v) => (imperial() ? Math.round((v / 2.20462) * 10) / 10 : Math.round(v * 10) / 10);
+const wNum = (kg) => (imperial() ? Math.round(kg * 2.20462 * 10) / 10 : Math.round(kg * 10) / 10);
+const wUnit = () => (imperial() ? "lb" : "kg");
+const showWeightOn = () => !D.settings.gentle && !D.settings.hideWeight;
+
+function saveWeight(kg, date = todayKey()) {
+  D.weights = (D.weights || []).filter((w) => w.date !== date);
+  D.weights.push({ date, kg });
+  const latest = sortedWeights().at(-1);
+  P().weight = latest.kg; D.targets.protein = computeTargets(P()).protein;
+  save();
 }
 
+function weightCard() {
+  if (!showWeightOn()) return "";
+  const ws = sortedWeights(), last = ws.at(-1);
+  const today = last?.date === todayKey();
+  const days = last ? Math.round((keyToDate(todayKey()) - keyToDate(last.date)) / 86400000) : null;
+  return `<a class="card row" href="#/weight" style="text-decoration:none;color:inherit"><span style="font-size:1.6rem">⚖️</span>
+    <span style="flex:1"><b>${today ? `Weighed in: ${showWeight(last.kg)} ✓` : last ? `Last weigh-in: ${showWeight(last.kg)}` : "Track your weight"}</b><br>
+    <small class="muted">${today ? "See your trend" : last ? `${days === 1 ? "yesterday" : `${days} days ago`} · tap to weigh in` : "Tap to add your first weigh-in"}</small></span><span class="muted">›</span></a>`;
+}
+
+function weightChart(ws, goal) {
+  if (ws.length < 2) return `<p class="muted center" style="margin:18px 0">${ws.length ? "Add another weigh-in to see your trend line 📈" : "Your chart shows up after your first weigh-ins 📈"}</p>`;
+  const W = 320, H = 150, L = 34, R = 8, T = 10, B = 22;
+  const t0 = keyToDate(ws[0].date).getTime(), t1 = keyToDate(ws.at(-1).date).getTime(), tspan = t1 - t0 || 1;
+  const vals = ws.map((w) => wNum(w.kg)).concat(goal ? [wNum(goal)] : []);
+  let lo = Math.min(...vals), hi = Math.max(...vals); const pad_ = Math.max(0.5, (hi - lo) * 0.12); lo -= pad_; hi += pad_;
+  const x = (k) => L + ((keyToDate(k).getTime() - t0) / tspan) * (W - L - R);
+  const y = (v) => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+  const pts = ws.map((w) => `${x(w.date).toFixed(1)},${y(wNum(w.kg)).toFixed(1)}`);
+  const grid = [lo + (hi - lo) * 0.15, (lo + hi) / 2, hi - (hi - lo) * 0.15].map((v) => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 4}" y="${y(v) + 3}" text-anchor="end" font-size="9" fill="var(--muted)">${Math.round(v)}</text>`).join("");
+  const goalLine = goal ? `<line x1="${L}" x2="${W - R}" y1="${y(wNum(goal))}" y2="${y(wNum(goal))}" stroke="var(--c-mint)" stroke-width="1.5" stroke-dasharray="4 4"/><text x="${W - R}" y="${y(wNum(goal)) - 4}" text-anchor="end" font-size="9" fill="var(--c-mint)">goal</text>` : "";
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block" role="img" aria-label="Weight chart">
+    ${grid}${goalLine}
+    <polyline points="${pts.join(" ")}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+    ${pts.map((p_) => `<circle cx="${p_.split(",")[0]}" cy="${p_.split(",")[1]}" r="${ws.length > 40 ? 1.5 : 3}" fill="var(--primary)"/>`).join("")}
+    <text x="${L}" y="${H - 6}" font-size="9" fill="var(--muted)">${niceDate(ws[0].date)}</text>
+    <text x="${W - R}" y="${H - 6}" font-size="9" text-anchor="end" fill="var(--muted)">${niceDate(ws.at(-1).date)}</text>
+  </svg>`;
+}
+
+function renderWeight() {
+  const all = sortedWeights(), p = P(), goal = p.goalWeight || null;
+  const range = ui.wRange || "3m";
+  const cut = { "1m": 31, "3m": 92, "1y": 366 }[range];
+  const ws = cut ? all.filter((w) => keyToDate(todayKey()) - keyToDate(w.date) <= cut * 86400000) : all;
+  const last = all.at(-1), first = all[0];
+  const diff = last && first && all.length > 1 ? wNum(last.kg) - wNum(first.kg) : null;
+  const toGoal = last && goal ? wNum(goal) - wNum(last.kg) : null;
+  const sign = (v) => `${v > 0 ? "+" : v < 0 ? "−" : "±"}${Math.abs(Math.round(v * 10) / 10)} ${wUnit()}`;
+  shell("My weight", "Weigh-ins & trend", `
+    <section class="card">
+      <div class="row" style="align-items:flex-end;gap:14px">
+        <div style="flex:1"><small class="muted">${last ? `Latest · ${niceDate(last.date)}` : "No weigh-ins yet"}</small>
+          <div style="font-size:2.2rem;font-weight:800;line-height:1.1">${last ? `${wNum(last.kg)} <small style="font-size:1rem">${wUnit()}</small>` : "—"}</div></div>
+        ${diff != null ? `<div class="center"><small class="muted">since ${niceDate(first.date)}</small><div class="pill">${sign(diff)}</div></div>` : ""}
+      </div>
+      ${goal && last ? `<p style="margin:10px 0 0">🎯 Goal: <b>${showWeight(goal)}</b> · ${Math.abs(toGoal) < 0.3 ? "you're there! 🎉" : `${Math.abs(Math.round(toGoal * 10) / 10)} ${wUnit()} to go`}</p>` : ""}
+    </section>
+
+    <section class="card">
+      <h3>➕ Weigh in</h3>
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <input class="input" id="wIn" type="number" inputmode="decimal" step="0.1" min="20" max="700" placeholder="${wUnit()}" value="${last ? wNum(last.kg) : ""}" style="flex:1;min-width:90px">
+        <input class="input" id="wDate" type="date" value="${todayKey()}" max="${todayKey()}" style="flex:1;min-width:130px">
+        <button class="btn" id="wSave">Save</button>
+      </div>
+      <small class="muted">Tip: weigh yourself at the same time each time — e.g. in the morning after the bathroom, before breakfast.</small>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><h3>📈 Trend</h3>
+        <div class="chips" style="margin:0">${[["1m", "1M"], ["3m", "3M"], ["1y", "1Y"], ["all", "All"]].map(([k, l]) => `<button class="chip sm ${range === k ? "on" : ""}" data-wr="${k}">${l}</button>`).join("")}</div></div>
+      ${weightChart(ws, goal)}
+    </section>
+
+    <section class="card soft"><h3>💛 Good to know</h3><p class="muted" style="margin:0">Your weight naturally goes up and down by 1–2 ${imperial() ? "lb or more" : "kg"} from day to day (water, food, sleep, time of day). Look at the trend over weeks, not one number. Growing bodies change too — how you feel and what you can do matter more than the scale.</p></section>
+
+    <section class="card">
+      <h3>🔔 Weigh-in reminder</h3>
+      <label class="check"><input type="checkbox" id="wRem" ${D.reminders?.weigh?.on ? "checked" : ""}> Remind me once a week</label>
+      ${D.reminders?.weigh?.on ? `<div class="row" style="margin-top:8px;gap:8px"><select class="input" id="wRemDay" style="width:auto">${DAYS.map((d) => `<option value="${d}" ${D.reminders.weigh.day === d ? "selected" : ""}>${DAY_NAMES[d]}</option>`).join("")}</select><input class="input" type="time" id="wRemTime" value="${D.reminders.weigh.time}" style="max-width:140px"></div>` : ""}
+      <label class="check" style="margin-top:10px"><input type="checkbox" id="wHide" ${D.settings.hideWeight ? "checked" : ""}> Don't show my weight on the Today screen</label>
+      ${D.settings.gentle ? `<small class="muted">Gentle mode is on, so your weight stays off the Today screen.</small>` : ""}
+    </section>
+
+    ${all.length ? `<section class="card"><h3>🗒️ History</h3><ul class="list">${[...all].reverse().map((w, i, arr) => {
+      const prev = arr[i + 1];
+      return `<li class="item"><div class="em">⚖️</div><div class="body"><b>${showWeight(w.kg)}</b><small>${keyToDate(w.date).toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" })}${prev ? ` · ${sign(wNum(w.kg) - wNum(prev.kg))}` : ""}</small></div><button class="btn plain small" data-wdel="${w.date}" aria-label="Remove">✕</button></li>`;
+    }).join("")}</ul></section>` : ""}
+    <p class="center"><a class="btn plain small" href="#/me">← Back to Me</a></p>`);
+
+  $("#wSave").onclick = () => {
+    const v = parseFloat(String($("#wIn").value).replace(",", "."));
+    const date = $("#wDate").value || todayKey();
+    const kg = kgIn(v);
+    if (!v || kg < 20 || kg > 320) return toast("Please enter a real weight");
+    if (date > todayKey()) return toast("That date is in the future");
+    saveWeight(kg, date); toast("Saved ⚖️"); renderWeight();
+  };
+  $$("[data-wr]").forEach((b) => (b.onclick = () => { ui.wRange = b.dataset.wr; renderWeight(); }));
+  $$("[data-wdel]").forEach((b) => (b.onclick = async () => {
+    if (!(await confirmBox("Remove this weigh-in?", `${niceDate(b.dataset.wdel)} will be removed from your history.`, "Remove", true))) return;
+    D.weights = D.weights.filter((w) => w.date !== b.dataset.wdel);
+    const latest = sortedWeights().at(-1); if (latest) P().weight = latest.kg;
+    save(); renderWeight();
+  }));
+  const rem = () => (D.reminders.weigh ||= { on: false, day: "mon", time: "07:30" });
+  $("#wRem").onchange = (e) => { rem().on = e.target.checked; save(); renderWeight(); };
+  $("#wRemDay")?.addEventListener("change", (e) => { rem().day = e.target.value; save(); });
+  $("#wRemTime")?.addEventListener("change", (e) => { rem().time = e.target.value || "07:30"; save(); });
+  $("#wHide").onchange = (e) => { D.settings.hideWeight = e.target.checked; save(); };
+}
 
 // ---------- My quiz answers (change any one answer)
 const SCHEDULE_IDS = ["wake", "bed", "busyStart", "busyEnd", "busyDays", "occupation", "breakfast", "snacks", "exerciseDays", "exerciseTime"];

@@ -32,7 +32,7 @@ function localNow(tz: string) {
   return { date: `${p.year}-${p.month}-${p.day}`, min: hour * 60 + Number(p.minute), day: DAY_IDS[["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(p.weekday)] };
 }
 const toMin = (t: string) => { const [h, m] = t.split(":").map(Number); return h * 60 + m; };
-const URLS: Record<string, string> = { water: "#/water", meal: "#/log", log: "#/today", move: "#/plan", sleep: "#/today" };
+const URLS: Record<string, string> = { water: "#/water", meal: "#/log", log: "#/today", move: "#/plan", sleep: "#/today", weigh: "#/weight" };
 
 let lastErrors: string[] = [];
 async function send(s: Sub, payload: Record<string, unknown>) {

@@ -41,6 +41,7 @@ export function buildReminders(D) {
       else out.push((byKey[key] = { id: key, time: it.time, ...rem, days: [d] }));
     }
   }
+  if (r.weigh?.on) out.push({ id: "weigh", time: r.weigh.time || "07:30", kind: "weigh", emoji: "⚖️", title: "Weigh-in day", body: "Step on the scale and log it in Nibble — it's the trend that counts ⚖️", days: [r.weigh.day || "mon"] });
   if (r.log.on) out.push({ id: "log", time: r.log.time, kind: "log", emoji: "📝", title: "How did today go?", body: "Log anything you ate or drank that you missed ✨", days: DAYS });
   return out.sort((a, b) => toMin(a.time) - toMin(b.time));
 }
