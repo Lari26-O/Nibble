@@ -287,3 +287,5 @@ input[type=range] { width: 100%; accent-color: var(--c-sky); }
 .bc-box { position: absolute; inset: 20% 8%; border: 3px solid rgba(255, 255, 255, .9); border-radius: 14px; box-shadow: 0 0 0 999px rgba(0, 0, 0, .35); }
 .bc-box i { position: absolute; left: 6%; right: 6%; top: 50%; height: 2px; background: var(--primary); box-shadow: 0 0 10px var(--primary); animation: bc-line 1.6s ease-in-out infinite; }
 @keyframes bc-line { 0%, 100% { transform: translateY(-34px); } 50% { transform: translateY(34px); } }
+
+.swatch { display: inline-block; width: 14px; height: 14px; border-radius: 50%; margin-right: 6px; vertical-align: -2px; border: 1px solid rgba(0,0,0,.12); }

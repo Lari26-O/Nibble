@@ -57,12 +57,67 @@ const gramUnit = (food) => (/\bml\b|\boz\b|\bcup\b|\bglass\b|\bbottle\b/i.test(f
 const nTag = (k, v) => (k === "kcal" ? `${fmt(v || 0)} kcal` : `${fmt(v || 0)}${unitOf(k)} ${NUTRIENTS[k].short.toLowerCase()}`);
 
 // ---------- theme
+// Background colours: null = the original strawberry look; otherwise { hue, sat, bold, match }
+const BG_PRESETS = [
+  ["strawberry", "🍓 Strawberry", null, "#ffe1e9"],
+  ["peach", "🍑 Peach", { hue: 24, sat: 95 }, "#ffd9bf"],
+  ["lemon", "🍋 Lemon", { hue: 50, sat: 95 }, "#fff0a8"],
+  ["mint", "🌿 Mint", { hue: 155, sat: 60 }, "#c6f0dc"],
+  ["sky", "🩵 Sky", { hue: 205, sat: 85 }, "#c9e7fb"],
+  ["lavender", "🪻 Lavender", { hue: 262, sat: 80 }, "#e0d6fb"],
+  ["bubblegum", "🩷 Bubblegum", { hue: 322, sat: 85 }, "#fbcfe9"],
+  ["cloud", "☁️ Cloud", { hue: 230, sat: 8 }, "#e6e7ec"],
+];
+const BG_VARS = ["--bg", "--bg2", "--surface", "--surface2", "--line", "--shadow", "--primary", "--primary-soft", "--primary-ink"];
+function loadBg() { try { return JSON.parse(localStorage.getItem("nibble.bg") || "null"); } catch { return null; } }
+function bgColors(bg, dark) {
+  const h = bg.hue, s = Math.max(0, Math.min(100, bg.sat)), b = !!bg.bold;
+  const hsl = (sa, l) => `hsl(${h} ${Math.round(sa)}% ${l}%)`;
+  const v = dark ? {
+    "--bg": hsl(s * (b ? 0.45 : 0.25), b ? 12 : 9), "--bg2": hsl(s * (b ? 0.55 : 0.35), b ? 18 : 13),
+    "--surface": hsl(s * 0.22, b ? 17 : 15), "--surface2": hsl(s * 0.25, b ? 21 : 19), "--line": hsl(s * 0.22, 25),
+    "--shadow": "0 6px 24px rgba(0,0,0,.35), 0 1px 3px rgba(0,0,0,.2)",
+  } : {
+    "--bg": hsl(s, b ? 91 : 97), "--bg2": hsl(s, b ? 84 : 93), "--surface": "#ffffff",
+    "--surface2": hsl(s, b ? 92 : 96), "--line": hsl(s * 0.5, 89),
+    "--shadow": `0 6px 24px hsl(${h} 45% 55% / .16), 0 1px 3px rgba(0,0,0,.04)`,
+  };
+  if (bg.match && s > 12) {
+    const yellow = h >= 40 && h <= 70; // yellows need a darker button so white text stays readable
+    Object.assign(v, dark
+      ? { "--primary": hsl(Math.min(s, 85), 68), "--primary-ink": hsl(s * 0.5, 12), "--primary-soft": hsl(s * 0.4, 24) }
+      : { "--primary": hsl(Math.min(s, 80), yellow ? 42 : 60), "--primary-ink": "#fff", "--primary-soft": hsl(s, 90) });
+  }
+  return v;
+}
 function applyTheme(t = localStorage.getItem("nibble.theme") || "auto") {
   localStorage.setItem("nibble.theme", t);
   const dark = t === "dark" || (t === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
-  document.documentElement.setAttribute("data-theme", dark ? "dark" : "light");
-  $$('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", dark ? "#16141d" : "#fff7f2"));
+  const root = document.documentElement;
+  root.setAttribute("data-theme", dark ? "dark" : "light");
+  const bg = D?.settings?.bg !== undefined ? D.settings.bg : loadBg();
+  BG_VARS.forEach((k) => root.style.setProperty(k, ""));
+  if (bg) for (const [k, val] of Object.entries(bgColors(bg, dark))) root.style.setProperty(k, val);
+  const top = bg ? bgColors(bg, dark)["--bg"] : dark ? "#16141d" : "#fff7f2";
+  $$('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", top));
 }
+function setBg(bg) {
+  if (D) { D.settings.bg = bg; save(); }
+  localStorage.setItem("nibble.bg", JSON.stringify(bg));
+  applyTheme();
+}
+const hexToHs = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn, l = (mx + mn) / 2;
+  let h = 0;
+  if (d) h = mx === r ? ((g - b) / d) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return { hue: Math.round((h * 60 + 360) % 360), sat: d ? Math.round((d / (1 - Math.abs(2 * l - 1))) * 100) : 0 };
+};
+const hsToHex = (h, s) => { // the colour shown in the picker (a mid-light version)
+  const l = 0.8, a = (s / 100) * Math.min(l, 1 - l);
+  const f = (n) => { const k = (n + h / 30) % 12; return Math.round(255 * (l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))).toString(16).padStart(2, "0"); };
+  return `#${f(0)}${f(8)}${f(4)}`;
+};
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applyTheme());
 const isDark = () => document.documentElement.getAttribute("data-theme") === "dark";
 function toggleTheme() {
@@ -89,6 +144,7 @@ async function boot() {
 }
 
 function afterLogin() {
+  if (D.settings.bg !== undefined) localStorage.setItem("nibble.bg", JSON.stringify(D.settings.bg));
   applyTheme(D.settings.theme);
   if (!D.onboarded) return renderQuizIntro();
   if (!D.reminders) { D.reminders = defaultReminders(D.profile); save(); }
@@ -1156,6 +1212,14 @@ function connectAiPrompt() { toast("The AI helper is taking a little break — t
 function aiError(err) { toast(err.message, 4000); }
 
 // ---------- ME / settings
+function bgPickerHtml(bg) {
+  const cur = bg ? (BG_PRESETS.find(([, , v]) => v && v.hue === bg.hue && v.sat === bg.sat)?.[0] || "custom") : "strawberry";
+  return `<div class="chips">${BG_PRESETS.map(([k, l, , sw]) => `<button class="chip sm ${cur === k ? "on" : ""}" data-bg="${k}"><span class="swatch" style="background:${sw}"></span>${l}</button>`).join("")}
+    <label class="chip sm ${cur === "custom" ? "on" : ""}" style="cursor:pointer"><span class="swatch" style="background:conic-gradient(#ff8fab,#ffd166,#6fd3b0,#7cc4f5,#b39dfa,#ff8fab)"></span>🎨 Any color<input type="color" id="bgPick" value="${bg ? hsToHex(bg.hue, bg.sat) : "#ffd1dc"}" class="sr"></label></div>
+  ${bg ? `<div class="tabs" style="margin:10px 0 0">${[[false, "🌸 Soft"], [true, "🌈 Bold"]].map(([v, l]) => `<button class="${!!bg.bold === v ? "on" : ""}" data-bgbold="${v}">${l}</button>`).join("")}</div>
+    <label class="check" style="margin-top:10px"><input type="checkbox" id="bgMatch" ${bg.match ? "checked" : ""}> Make buttons match the color</label>` : ""}`;
+}
+
 function renderMe() {
   const p = P(), t = D.targets, s = D.settings;
   const lastW = D.weights[D.weights.length - 1];
@@ -1166,6 +1230,8 @@ function renderMe() {
     <section class="card">
       <h3>🎨 Look</h3>
       <div class="tabs" style="margin:0">${[["auto", "✨ Auto"], ["light", "☀️ Day"], ["dark", "🌙 Night"]].map(([k, l]) => `<button class="${s.theme === k ? "on" : ""}" data-theme-set="${k}">${l}</button>`).join("")}</div>
+      <h4 style="margin:16px 0 8px">Background color</h4>
+      ${bgPickerHtml(s.bg || null)}
     </section>
 
     <section class="card">
@@ -1208,6 +1274,16 @@ function renderMe() {
   `);
 
   $$("[data-theme-set]").forEach((b) => (b.onclick = () => { s.theme = b.dataset.themeSet; applyTheme(s.theme); save(); renderMe(); }));
+  const keepY = (fn) => { const y = scrollY; fn(); renderMe(); scrollTo(0, y); };
+  const nextBg = (extra) => ({ bold: !!s.bg?.bold, match: s.bg ? !!s.bg.match : true, ...extra });
+  $$("[data-bg]").forEach((b) => (b.onclick = () => keepY(() => {
+    const preset = BG_PRESETS.find(([k]) => k === b.dataset.bg)[2];
+    setBg(preset ? nextBg(preset) : null);
+  })));
+  $("#bgPick")?.addEventListener("input", (e) => { D.settings.bg = nextBg(hexToHs(e.target.value)); applyTheme(); }); // live preview
+  $("#bgPick")?.addEventListener("change", (e) => keepY(() => setBg(nextBg(hexToHs(e.target.value)))));
+  $$("[data-bgbold]").forEach((b) => (b.onclick = () => keepY(() => setBg({ ...s.bg, bold: b.dataset.bgbold === "true" }))));
+  $("#bgMatch")?.addEventListener("change", (e) => keepY(() => setBg({ ...s.bg, match: e.target.checked })));
   $$("[data-track]").forEach((b) => (b.onclick = () => {
     const k = b.dataset.track;
     D.tracked = D.tracked.includes(k) ? D.tracked.filter((x) => x !== k) : [...D.tracked, k];
@@ -1610,6 +1686,7 @@ async function findRealPhoto(recipe, hint) {
 // Changes made on another device arrived: redraw what's on screen (unless a pop-up or typing is in progress)
 window.addEventListener("nibble:remote", () => {
   D = store.data();
+  if (D) applyTheme(D.settings.theme);
   if (!D || quiz || document.querySelector(".modal") || ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) return;
   route();
 });
