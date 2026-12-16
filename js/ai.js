@@ -98,7 +98,7 @@ const NUTR_SPEC = `"kcal","sugar","carbs","fat","satFat","protein","fiber" (gram
 
 export async function analyzePhoto(settings, dataUrl, summary, note) {
   const sys = `You are Nibble's food-photo analyst — a careful nutrition expert. Identify every food/drink in the photo, estimate realistic portion sizes, and estimate nutrition for the portion shown.
-Return ONLY JSON: {"isFood":bool,"dish":string,"items":[{"name":string,"emoji":string,"portion":string,"n":{${NUTR_SPEC}},"tags":[...]}],"confidence":"low|medium|high","advice":string,"swap":string}
+Return ONLY JSON: {"isFood":bool,"dish":string,"items":[{"name":string,"emoji":string,"portion":string,"grams":number,"n":{${NUTR_SPEC}},"tags":[...]}],"confidence":"low|medium|high","advice":string,"swap":string}
 tags may include: fruit, veg, grain, protein, dairy, drink, sweet, upf (ultra-processed/junk), fastfood, meat, fish, animal, and allergens as a:dairy a:gluten a:egg a:peanut a:nuts a:soy a:fish a:shellfish a:sesame.
 "advice": 1-2 friendly sentences on whether THIS user should eat it, based on their profile. "swap": one healthier alternative they'd enjoy. Never shame. If not food, isFood=false.`;
   return call(settings, [
@@ -112,7 +112,7 @@ tags may include: fruit, veg, grain, protein, dairy, drink, sweet, upf (ultra-pr
 
 export async function estimateFood(settings, text) {
   const sys = `You are a nutrition database. Estimate nutrition for the food the user describes, for the portion they describe (or a typical single serving).
-Return ONLY JSON: {"name":string,"emoji":string,"serving":string,"n":{${NUTR_SPEC}},"tags":[...]} using the same tags as a food database (fruit, veg, grain, protein, dairy, drink, sweet, upf, fastfood, meat, fish, animal, a:dairy, a:gluten, a:egg, a:peanut, a:nuts, a:soy, a:fish, a:shellfish, a:sesame).`;
+Return ONLY JSON: {"name":string,"emoji":string,"serving":string,"grams":number,"n":{${NUTR_SPEC}},"tags":[...]} ("grams" = weight of that serving in grams, or ml for drinks) using the same tags as a food database (fruit, veg, grain, protein, dairy, drink, sweet, upf, fastfood, meat, fish, animal, a:dairy, a:gluten, a:egg, a:peanut, a:nuts, a:soy, a:fish, a:shellfish, a:sesame).`;
   return call(settings, [{ role: "system", content: sys }, { role: "user", content: text }], { json: true, maxTokens: 500 });
 }
 

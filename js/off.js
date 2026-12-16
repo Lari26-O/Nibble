@@ -21,6 +21,7 @@ function toFood(p) {
     emoji: "🛒",
     serving: hasServing ? p.serving_size || "1 serving" : "100 g",
     image: p.image_small_url,
+    grams: hasServing ? (+p.serving_quantity || undefined) : 100,
     n: {
       kcal: g("energy-kcal"), sugar: g("sugars"), carbs: g("carbohydrates"), fat: g("fat"), satFat: g("saturated-fat"),
       protein: g("proteins"), fiber: g("fiber"), sodium: g("sodium") * 1000, caffeine: g("caffeine") * 1000, alcohol: g("alcohol"),
@@ -29,7 +30,7 @@ function toFood(p) {
   };
 }
 
-const FIELDS = "code,product_name,brands,nutriments,serving_size,image_small_url,allergens_tags,nova_group,categories_tags";
+const FIELDS = "code,product_name,brands,nutriments,serving_size,serving_quantity,image_small_url,allergens_tags,nova_group,categories_tags";
 
 export async function searchOFF(term) {
   const url = `${BASE}/cgi/search.pl?search_terms=${encodeURIComponent(term)}&search_simple=1&action=process&json=1&page_size=12&fields=${FIELDS}`;

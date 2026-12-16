@@ -47,6 +47,13 @@ const MEALS = [["breakfast", "🌅 Breakfast"], ["lunch", "☀️ Lunch"], ["din
 const allFoods = () => [...(D.customFoods || []), ...FOODS];
 const timeGreeting = () => { const h = new Date().getHours(); return h < 5 ? "Hi night owl" : h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"; };
 const unitOf = (k) => NUTRIENTS[k]?.unit || "";
+// Weight of one serving (g, or ml for drinks), if we know it — for weighing food on a kitchen scale
+function servingGrams(food) {
+  if (+food.grams > 0) return +food.grams;
+  const m = String(food.serving || "").match(/(\d+(?:[.,]\d+)?)\s*(g|gr|grams?|ml)\b/i);
+  return m ? +m[1].replace(",", ".") : null;
+}
+const gramUnit = (food) => (/\bml\b|\boz\b|\bcup\b|\bglass\b|\bbottle\b/i.test(food.serving || "") && (food.tags || []).includes("drink") ? "ml" : "g");
 const nTag = (k, v) => (k === "kcal" ? `${fmt(v || 0)} kcal` : `${fmt(v || 0)}${unitOf(k)} ${NUTRIENTS[k].short.toLowerCase()}`);
 
 // ---------- theme
@@ -489,7 +496,7 @@ const FEELS = [["loved", "😋", "Loved it"], ["ok", "🙂", "It was okay"], ["h
 const feelOf = (k) => FEELS.find((f) => f[0] === k);
 const noteLine = (e) => (e.note || e.feel ? `<small class="note">${e.feel ? `${feelOf(e.feel)?.[1] || ""} ${esc(feelOf(e.feel)?.[2] || "")}` : ""}${e.feel && e.note ? " · " : ""}${e.note ? `“${esc(e.note)}”` : ""}</small>` : "");
 const entryRow = (e) => `<li class="item click" data-act="entry" data-id="${e.id}"><div class="em">${e.image ? `<img src="${esc(e.image)}" alt="">` : e.emoji || "🍽️"}</div>
-  <div class="body"><b>${esc(e.name)}</b><small>${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")} · ${tracked().slice(0, 3).map((k) => k === "treats" ? (e.treat ? "🍩 treat" : "") : nTag(k, e.n[k])).filter(Boolean).join(" · ")}</small>${noteLine(e)}</div>
+  <div class="body"><b>${esc(e.name)}</b><small>${e.grams ? `⚖️ ${fmt(e.grams)} ${e.gUnit || "g"}` : `${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")}`} · ${tracked().slice(0, 3).map((k) => k === "treats" ? (e.treat ? "🍩 treat" : "") : nTag(k, e.n[k])).filter(Boolean).join(" · ")}</small>${noteLine(e)}</div>
   <button class="btn plain small" data-act="delEntry" data-id="${e.id}" aria-label="Remove">✕</button></li>`;
 
 const meter = (label, emoji, val, target, unit, color) => `<div class="meter"><div class="row"><span>${emoji} ${label}</span><span class="spacer"></span><small><b>${fmt(val)}</b> / ${fmt(target)} ${unit}</small></div>
@@ -535,23 +542,38 @@ function openFood(food, opts = {}) {
   if (!food) return;
   let qty = opts.qty || 1, meal = opts.meal || mealNow(), note = "", feel = null, noteOpen = false;
   const key = viewDate || todayKey();
-  const draw = (m) => {
+  const base = servingGrams(food), gu = gramUnit(food);
+  let weigh = !!base && D.settings.portionMode === "grams" && !(food.tags || []).includes("water");
+  let grams = base || 100;
+  const amount = () => (weigh ? grams / base : qty);
+  const live = () => {
     const tot = dayTotals(getLog(key));
-    const v = verdict(food, qty, P(), D.targets, tracked(), tot);
-    const n = scaled(food.n, qty);
+    const v = verdict(food, amount(), P(), D.targets, tracked(), tot);
+    const n = scaled(food.n, amount());
+    const show = ["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine", "alcohol"].filter((k) => !(D.settings.gentle && k === "kcal") && (n[k] || ["kcal", "sugar", "carbs", "protein"].includes(k)));
+    return { v, html: `<div class="verdict ${v.key}"><h3>${v.emoji} ${v.title}</h3><div>${v.text}</div>
+        ${v.reasons.length || v.good.length ? `<ul>${v.reasons.map((r) => `<li>${r.icon} ${esc(r.text)}</li>`).join("")}${v.good.map((g) => `<li>✅ ${esc(g)}</li>`).join("")}</ul>` : ""}</div>
+      <div class="nutri">${show.map((k) => `<div><b>${fmt(n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+      ${weigh ? `<p class="muted center" style="font-size:.78rem;margin:6px 0 0">For ${fmt(grams)} ${gu} · 1 serving = ${esc(food.serving)}${food.grams && !/\d\s*(g|ml)\b/i.test(food.serving) ? ` ≈ ${fmt(base)} ${gu}` : ""}</p>` : ""}` };
+  };
+  const draw = (m) => {
+    const { v, html } = live();
     const fav = D.favorites.includes(food.id);
     const swaps = findSwaps(food);
-    const show = ["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine", "alcohol"].filter((k) => !(D.settings.gentle && k === "kcal") && (n[k] || ["kcal", "sugar", "carbs", "protein"].includes(k)));
     m.innerHTML = `<div class="grab"></div>
       <div class="row"><div class="item" style="border:0;padding:0;flex:1"><div class="em" style="width:56px;height:56px;font-size:1.8rem">${food.image ? `<img src="${esc(food.image)}" alt="">` : food.emoji}</div><div class="body"><h2 style="margin:0;white-space:normal">${esc(food.name)}</h2><small>${esc(food.serving)}</small></div></div>
       <div class="grade ${v.score.grade}" title="Health grade">${v.score.grade}</div></div>
-      <div class="verdict ${v.key}"><h3>${v.emoji} ${v.title}</h3><div>${v.text}</div>
-        ${v.reasons.length || v.good.length ? `<ul>${v.reasons.map((r) => `<li>${r.icon} ${esc(r.text)}</li>`).join("")}${v.good.map((g) => `<li>✅ ${esc(g)}</li>`).join("")}</ul>` : ""}</div>
-      <div class="nutri">${show.map((k) => `<div><b>${fmt(n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+      <div id="liveBox">${html}</div>
       ${swaps.length && v.level >= 1 ? `<h3 style="margin-top:16px">🔄 Healthier swaps</h3><ul class="list">${swaps.map((s) => `<li class="item click" data-swap="${s.id}"><div class="em">${s.emoji}</div><div class="body"><b>${esc(s.name)}</b><small>${esc(s.serving)}</small></div><div class="grade ${healthScore(s).grade}">${healthScore(s).grade}</div></li>`).join("")}</ul>` : ""}
       <hr>
-      <div class="row wrap" style="justify-content:space-between">
-        <div class="qty"><button data-q="-">−</button><b>${fmt(qty)}</b><button data-q="+">＋</button><small class="muted">servings</small></div>
+      ${base && !(food.tags || []).includes("water") ? `<div class="tabs" style="margin:0 0 10px"><button class="${weigh ? "" : "on"}" data-pm="servings">🍽️ Servings</button><button class="${weigh ? "on" : ""}" data-pm="grams">⚖️ Weigh it</button></div>` : ""}
+      ${weigh ? `<div class="row" style="gap:8px;align-items:center;margin-bottom:6px">
+          <button class="btn ghost small" data-g="-10">−10</button>
+          <input class="input" id="gIn" type="number" inputmode="decimal" min="1" max="5000" step="1" value="${fmt(grams)}" style="flex:1;text-align:center;font-size:1.3rem;font-weight:800">
+          <b>${gu}</b><button class="btn ghost small" data-g="10">＋10</button></div>
+        <small class="muted">Tip: put your empty bowl on the scale, press <b>tare / zero</b>, then add your food and type the number.</small>` : ""}
+      <div class="row wrap" style="justify-content:space-between;margin-top:${weigh ? 10 : 0}px">
+        ${weigh ? "" : `<div class="qty"><button data-q="-">−</button><b>${fmt(qty)}</b><button data-q="+">＋</button><small class="muted">servings</small></div>`}
         <select class="input" id="mealSel" style="width:auto">${MEALS.map(([k, l]) => `<option value="${k}" ${k === meal ? "selected" : ""}>${l}</option>`).join("")}</select>
       </div>
       <details id="noteBox" style="margin-top:12px" ${noteOpen ? "open" : ""}><summary class="muted" style="cursor:pointer;font-weight:700">📝 Add a comment ${note || feel ? "✓" : "(optional)"}</summary>
@@ -562,6 +584,16 @@ function openFood(food, opts = {}) {
       </div>
       ${food.source === "off" ? `<p class="muted center" style="font-size:.75rem;margin-top:10px">Data from Open Food Facts</p>` : food.source === "ai" ? `<p class="muted center" style="font-size:.75rem;margin-top:10px">AI estimate — real values may vary</p>` : ""}`;
     m.querySelectorAll("[data-q]").forEach((b) => (b.onclick = () => { qty = Math.max(0.5, qty + (b.dataset.q === "+" ? 0.5 : -0.5)); draw(m); }));
+    m.querySelectorAll("[data-pm]").forEach((b) => (b.onclick = () => {
+      weigh = b.dataset.pm === "grams"; D.settings.portionMode = b.dataset.pm; save();
+      if (weigh) grams = Math.round(base * qty); else qty = Math.max(0.5, Math.round((grams / base) * 2) / 2);
+      draw(m); if (weigh) m.querySelector("#gIn")?.select();
+    }));
+    const gIn = m.querySelector("#gIn");
+    if (gIn) {
+      gIn.oninput = () => { const g = parseFloat(String(gIn.value).replace(",", ".")); if (g > 0) { grams = Math.min(5000, g); m.querySelector("#liveBox").innerHTML = live().html; } };
+      m.querySelectorAll("[data-g]").forEach((b) => (b.onclick = () => { grams = Math.max(1, Math.round(grams + +b.dataset.g)); gIn.value = grams; m.querySelector("#liveBox").innerHTML = live().html; }));
+    }
     m.querySelector("#mealSel").onchange = (e) => (meal = e.target.value);
     m.querySelector("#noteBox").ontoggle = (e) => (noteOpen = e.target.open);
     bindNoteEditor(m, (n, f) => { note = n; feel = f; }, () => draw(m));
@@ -572,9 +604,10 @@ function openFood(food, opts = {}) {
     };
     m.querySelectorAll("[data-swap]").forEach((el) => (el.onclick = () => { close(); openFood(FOODS.find((f) => f.id === el.dataset.swap), { meal }); }));
     m.querySelector("#logBtn").onclick = () => {
-      logEntry(food, qty, meal, key, { note: note.trim() || undefined, feel: feel || undefined });
+      if (weigh && !(grams > 0)) return toast("Type how much it weighs ⚖️");
+      logEntry(food, amount(), meal, key, { note: note.trim() || undefined, feel: feel || undefined, ...(weigh ? { grams: Math.round(grams), gUnit: gu } : {}) });
       close();
-      toast(v.level >= 2 ? "Logged. Tomorrow's a new day 💛" : "Logged! Yum ✨");
+      toast(live().v.level >= 2 ? "Logged. Tomorrow's a new day 💛" : "Logged! Yum ✨");
       if (currentRoute() === "today") renderToday(); else route();
     };
   };
@@ -914,7 +947,7 @@ function drawScanResult(body, s) {
     $("#again").onclick = () => { ui.scanState = null; renderScan(); };
     return;
   }
-  const items = r.items.map((it) => ({ id: "ai" + uid(), name: it.name, emoji: it.emoji || "🍽️", serving: it.portion || "1 portion", n: normN(it.n), tags: it.tags || [], source: "ai" }));
+  const items = r.items.map((it) => ({ id: "ai" + uid(), name: it.name, emoji: it.emoji || "🍽️", serving: it.portion || "1 portion", ...(+it.grams > 0 ? { grams: Math.round(+it.grams) } : {}), n: normN(it.n), tags: it.tags || [], source: "ai" }));
   const combined = { id: "scan", name: r.dish || items.map((i) => i.name).join(" + "), emoji: "📸", serving: "as pictured", tags: [...new Set(items.flatMap((i) => i.tags))], n: normN(items.reduce((acc, i) => { for (const k in i.n) acc[k] = (acc[k] || 0) + i.n[k]; return acc; }, {})) };
   const v = verdict(combined, 1, P(), D.targets, tracked(), dayTotals(getLog(viewDate || todayKey())));
   const keys = ["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine"].filter((k) => !(D.settings.gentle && k === "kcal") && (combined.n[k] || ["kcal", "sugar", "protein"].includes(k)));
@@ -1943,8 +1976,9 @@ function openEntry(id) {
   let note = e.note || "", feel = e.feel || null, meal = e.meal;
   const keys = ["kcal", "sugar", "carbs", "protein", "fiber", "sodium"].filter((k) => !(D.settings.gentle && k === "kcal"));
   modal(`<div class="row"><div class="em" style="width:52px;height:52px;border-radius:16px;background:var(--surface2);display:grid;place-items:center;font-size:1.7rem;overflow:hidden">${e.image ? `<img src="${esc(e.image)}" alt="" style="width:100%;height:100%;object-fit:cover">` : e.emoji || "🍽️"}</div>
-      <div style="flex:1"><h2 style="margin:0">${esc(e.name)}</h2><small class="muted">${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")} · ${new Date(e.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small></div></div>
-    <div class="nutri" style="margin-top:14px">${keys.map((k) => `<div><b>${fmt(e.n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+      <div style="flex:1"><h2 style="margin:0">${esc(e.name)}</h2><small class="muted">${e.grams ? `⚖️ ${fmt(e.grams)} ${e.gUnit || "g"}` : `${e.qty !== 1 ? `${fmt(e.qty)} × ` : ""}${esc(e.serving || "")}`} · ${new Date(e.time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</small></div></div>
+    <div class="nutri" style="margin-top:14px" id="eNutri">${keys.map((k) => `<div><b>${fmt(e.n[k] || 0)}<small> ${k === "kcal" ? "" : unitOf(k)}</small></b><small>${k === "kcal" ? "Calories" : NUTRIENTS[k].label}</small></div>`).join("")}</div>
+    ${e.grams ? `<label class="field" style="margin-top:10px"><span>⚖️ How much did it weigh? (${e.gUnit || "g"})</span><input class="input" id="eGrams" type="number" inputmode="decimal" min="1" max="5000" value="${fmt(e.grams)}"></label>` : ""}
     <h3 style="margin-top:16px">📝 Your comment</h3>
     <p class="muted" style="margin:0">How was it? How did you feel after? Notes help you (and Coach Nib) spot patterns.</p>
     <div id="noteWrap">${noteEditor(note, feel)}</div>
@@ -1954,6 +1988,8 @@ function openEntry(id) {
     m.querySelector("#eMeal").onchange = (ev) => (meal = ev.target.value);
     m.querySelector("#eSave").onclick = () => {
       e.note = note.trim() || undefined; e.feel = feel || undefined; e.meal = meal;
+      const ng = parseFloat(String(m.querySelector("#eGrams")?.value || "").replace(",", "."));
+      if (e.grams && ng > 0 && ng !== e.grams) { const f = ng / e.grams; e.n = scaled(e.n, f); e.qty = Math.round(e.qty * f * 1000) / 1000; e.grams = Math.round(ng); }
       save(); close(); toast(e.note || e.feel ? "Comment saved 📝" : "Saved"); renderToday();
     };
     m.querySelector("#eDel").onclick = () => { const lg = getLog(key); lg.entries = lg.entries.filter((x) => x.id !== id); save(); close(); renderToday(); toast("Removed"); };

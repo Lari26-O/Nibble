@@ -147,10 +147,27 @@ const RAW = [
 
 const KEYS = ["kcal", "sugar", "carbs", "fat", "satFat", "protein", "fiber", "sodium", "caffeine", "alcohol"];
 
+// Typical weight (g, or ml for drinks) of one serving, for foods whose serving text has no weight.
+// Used when you weigh your food on a kitchen scale.
+const GRAMS = {
+  "Garden salad w/ dressing": 200, "Bagel w/ cream cheese": 135, "Sugary cereal w/ milk": 280, "Movie popcorn (buttered)": 90,
+  "Egg (boiled)": 50, "Scrambled eggs": 120, "Mozzarella sticks": 170, "Cheeseburger": 200, "French fries": 115,
+  "Pizza slice (cheese)": 140, "Pepperoni pizza slice": 140, "Hot dog": 100, "Chicken nuggets": 100, "Fried chicken": 250,
+  "Burrito (beef & bean)": 350, "Tacos (2, chicken)": 200, "Sushi roll (salmon)": 220, "Ramen (restaurant)": 650,
+  "Spaghetti bolognese": 350, "Mac and cheese": 200, "Chicken caesar salad": 300, "Grilled chicken wrap": 250,
+  "Turkey sandwich": 200, "PB&J sandwich": 100, "Grilled cheese": 120, "Fried rice": 170, "Pad thai": 350,
+  "Chicken curry w/ rice": 450, "Pancakes w/ syrup": 230, "Waffle": 75, "Avocado toast": 120, "Poke bowl": 450,
+  "Vegetable stir-fry": 300, "Chicken noodle soup": 350, "Tortilla chips & salsa": 150, "Crackers": 16, "Lollipop": 10,
+  "Chocolate chip cookie": 60, "Donut (glazed)": 60, "Cupcake w/ frosting": 90, "Chocolate cake": 110, "Frozen yogurt": 175,
+  "Brownie": 60, "Granola bar": 45, "Protein bar": 60, "Trail mix": 38, "Rice cakes": 18, "Apple pie": 155,
+  "Latte": 473, "Caramel frappuccino": 473, "Iced coffee w/ syrup": 470, "Sweet iced tea": 473, "Bubble tea": 473,
+  "Smoothie (fruit)": 473, "Hot chocolate": 250, "Protein shake": 330, "Cocktail (margarita)": 220,
+};
+
 export const FOODS = RAW.map((r, i) => {
   const n = {};
   KEYS.forEach((k, j) => (n[k] = r[3 + j]));
-  return { id: "f" + i, name: r[0], emoji: r[1], serving: r[2], n, tags: r[13].split(" ") };
+  return { id: "f" + i, name: r[0], emoji: r[1], serving: r[2], n, tags: r[13].split(" "), ...(GRAMS[r[0]] ? { grams: GRAMS[r[0]] } : {}) };
 });
 
 export const NUTRIENT_KEYS = KEYS;
