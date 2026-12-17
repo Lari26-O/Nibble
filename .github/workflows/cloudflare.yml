@@ -1,0 +1,36 @@
+# Publishes Nibble to Cloudflare Pages (https://nibble-2qk.pages.dev) every time main changes.
+# Needs the repository secret CLOUDFLARE_API_TOKEN (a Cloudflare token with "Cloudflare Pages: Edit").
+name: Publish to Cloudflare Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cloudflare-pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check for the Cloudflare token
+        id: check
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$TOKEN" ]; then echo "ok=1" >> "$GITHUB_OUTPUT"
+          else echo "::notice::Skipped: add the CLOUDFLARE_API_TOKEN repository secret to publish to Cloudflare."; fi
+      - name: Prepare the site files
+        if: steps.check.outputs.ok
+        run: |
+          mkdir site
+          git archive HEAD | tar -x -C site
+          rm -rf site/supabase site/.github site/README.md
+      - name: Publish
+        if: steps.check.outputs.ok
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 09a4a27d6c7f648dd8e618363dcfcc5e
+        run: npx -y wrangler@4 pages deploy site --project-name nibble --branch main --commit-dirty=true
