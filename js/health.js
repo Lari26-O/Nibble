@@ -67,8 +67,12 @@ export function computeTargets(p) {
   const water = { sedentary: 8, light: 8, moderate: 9, active: 10, athlete: 12 }[p.activity] || 8;
 
   const waterMl = Math.round(Math.max(water * 250, w * 33) / 50) * 50;
-  return { kcal, sugar, carbs, fat, satFat, sodium, caffeine, alcohol, treats, protein, fiber, water, waterMl, bmr: Math.round(bmr), tdee: Math.round(tdee) };
+  const out = { kcal, sugar, carbs, fat, satFat, sodium, caffeine, alcohol, treats, protein, fiber, water, waterMl, bmr: Math.round(bmr), tdee: Math.round(tdee) };
+  for (const [k, v] of Object.entries(p.customTargets || {})) if (+v >= 0 && k in out) out[k] = +v;
+  return out;
 }
+// The recommended numbers, ignoring the person's own changes
+export const recommendedTargets = (p) => computeTargets({ ...p, customTargets: undefined });
 
 export function defaultTracked(p) {
   const t = [...(p.control || [])].filter((x) => x !== "none");

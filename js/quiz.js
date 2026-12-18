@@ -127,6 +127,7 @@ export const QUIZ = [
   // ---- Coaching style
   { id: "tone", section: "Your coach", q: "How should Nibble talk to you?", type: "single",
     options: [["gentle", "💗 Gentle & encouraging"], ["cheer", "📣 Hype me up!"], ["direct", "🎯 Straight to the point"], ["funny", "😄 Make me laugh"]] },
+  { id: "customTargets", section: "Your daily numbers", q: "Your daily numbers", hint: "We worked these out from your age, size, activity and goal. Keep them, or type your own — like how much protein you want, or the most carbs or sugar you want to eat.", type: "targets", optional: true },
   { id: "reminders", section: "Your coach", q: "Which reminders would help?", type: "multi",
     options: [["water", "💧 Drink water"], ["meals", "🍽️ Log my meals"], ["move", "🏃 Move"], ["sleep", "😴 Wind down for bed"], ["none", "No reminders"]] },
 ];

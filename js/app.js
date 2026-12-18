@@ -8,7 +8,7 @@ RECIPES.find((r) => r.id === "r2").photoSearch = "Frittata";
 import { WORKOUTS, EXERCISE_TYPES } from "./data/workouts.js";
 import {
   NUTRIENTS, DAYS, DAY_NAMES, computeTargets, defaultTracked, verdict, healthScore, dayTotals, scaled, isTreat, fmt,
-  generateSchedule, weeklyPlan, kcalBurned, profileSummary, uid,
+  generateSchedule, weeklyPlan, kcalBurned, profileSummary, uid, recommendedTargets,
 } from "./health.js";
 import * as ai from "./ai.js";
 import { searchOFF, barcodeOFF } from "./off.js";
@@ -169,8 +169,9 @@ function renderAuth(mode, prefill = "") {
         ${signup ? `<label class="field"><span>Name</span><input class="input" name="name" required autocomplete="given-name" placeholder="Your name"></label>` : ""}
         <label class="field"><span>Email</span><input class="input" name="email" type="email" required autocomplete="email" autocapitalize="off" spellcheck="false" placeholder="you@example.com" value="${esc(prefill)}"></label>
         ${!signup && known.length ? `<div class="chips" style="margin:-4px 0 10px"><small class="muted" style="width:100%">Accounts on this device:</small>${known.map((a) => `<button type="button" class="chip" data-acct="${esc(a.email)}">${esc(a.name || a.email)} · ${esc(a.email)}</button>`).join("")}</div>` : ""}
-        <label class="field"><span>Password</span><input class="input" name="password" type="password" required minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="At least 8 characters"></label>
-        ${signup ? `<label class="field"><span>Confirm password</span><input class="input" name="password2" type="password" required minlength="8" autocomplete="new-password"></label>` : ""}
+        <label class="field"><span>Password</span><span class="pw-wrap"><input class="input" name="password" type="password" required minlength="8" autocomplete="${signup ? "new-password" : "current-password"}" placeholder="At least 8 characters"><button type="button" class="pw-eye" data-eye="password" aria-label="Show password">👁️</button></span></label>
+        ${signup ? `<label class="field"><span>Confirm password</span><span class="pw-wrap"><input class="input" name="password2" type="password" required minlength="8" autocomplete="new-password" placeholder="Type it again"><button type="button" class="pw-eye" data-eye="password2" aria-label="Show password">👁️</button></span></label>
+        <div id="pwCheck" class="pw-check"></div>` : ""}
         <label class="check" style="margin:4px 0 14px"><input type="checkbox" name="remember" checked> Keep me signed in on this device</label>
         <div id="authErr" style="color:var(--bad);min-height:1em;margin:0 0 10px;font-weight:700;font-size:.92rem"></div>
         <button class="btn block lg" type="submit">${signup ? "Create my account ✨" : "Log in"}</button>
@@ -183,6 +184,22 @@ function renderAuth(mode, prefill = "") {
   $$("[data-mode]").forEach((b) => (b.onclick = () => renderAuth(b.dataset.mode, emailVal())));
   $$("[data-acct]").forEach((b) => (b.onclick = () => { $("#authForm [name=email]").value = b.dataset.acct; $("#authForm [name=password]").focus(); }));
   $("#restoreBtn").onclick = restoreBackup;
+  $$("[data-eye]").forEach((b) => (b.onclick = () => {
+    const inp = $(`#authForm [name=${b.dataset.eye}]`), show = inp.type === "password";
+    inp.type = show ? "text" : "password";
+    b.textContent = show ? "🙈" : "👁️"; b.setAttribute("aria-label", show ? "Hide password" : "Show password");
+  }));
+  if (signup) {
+    const pw1 = $("#authForm [name=password]"), pw2 = $("#authForm [name=password2]"), out = $("#pwCheck");
+    const check = () => {
+      const a = pw1.value, b = pw2.value;
+      const strength = !a ? "" : a.length < 8 ? `<span class="bad">✗ ${8 - a.length} more character${8 - a.length > 1 ? "s" : ""} needed</span>`
+        : /[0-9]/.test(a) && /[a-zA-Z]/.test(a) && a.length >= 10 ? `<span class="ok">✓ Strong password</span>` : `<span class="ok">✓ Long enough</span> <small class="muted">· mixing letters &amp; numbers makes it stronger</small>`;
+      const match = !b ? "" : a === b ? `<span class="ok">✓ Passwords match</span>` : `<span class="bad">✗ Passwords don't match yet</span>`;
+      out.innerHTML = [strength, match].filter(Boolean).join("<br>");
+    };
+    pw1.oninput = check; pw2.oninput = check;
+  }
   $("#authForm").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target), err = $("#authErr"), btn = e.target.querySelector("button[type=submit]");
@@ -269,6 +286,7 @@ function renderQuestion() {
   }
   if (q.type === "single") body = `<div class="opts">${q.options.map(([val, lbl]) => `<button class="opt ${v === val ? "on" : ""}" data-val="${esc(val)}">${esc(lbl)}<span class="tick">✓</span></button>`).join("")}</div>`;
   if (q.type === "multi") body = `<div class="chips">${q.options.map(([val, lbl]) => `<button class="chip ${(v || []).includes(val) ? "on" : ""}" data-val="${esc(val)}">${esc(lbl)}</button>`).join("")}</div>`;
+  if (q.type === "targets") body = targetsStep(a);
   if (q.type === "scale") body = `<div class="scale">${[1, 2, 3, 4, 5].map((n) => `<button class="${v == n ? "on" : ""}" data-val="${n}">${n}</button>`).join("")}</div><div class="row" style="justify-content:space-between;margin-top:6px"><small>${q.labels[0]}</small><small>${q.labels[1]}</small></div>`;
 
   const auto = q.type === "single" || q.type === "scale";
@@ -313,8 +331,22 @@ function renderQuestion() {
   inp?.addEventListener("keydown", (e) => { if (e.key === "Enter" && q.type !== "textarea") $("#qNext").click(); });
   setTimeout(() => inp?.focus(), 50);
 
+  $$("[data-tgt-reset]").forEach((b) => (b.onclick = () => { const i = $(`[data-tgt="${b.dataset.tgtReset}"]`); i.value = i.dataset.rec; }));
   $("#qNext").onclick = () => {
     const err = $("#qErr");
+    if (q.type === "targets") {
+      const rec = recommendedTargets(a), own = {};
+      for (const i of $$("[data-tgt]")) {
+        const k = i.dataset.tgt, v = parseFloat(String(i.value).replace(",", "."));
+        if (i.value === "" || isNaN(v)) continue;
+        if (v < 0) return (err.textContent = "Numbers can't be negative.");
+        if (k === "kcal" && v < 1200) return (err.textContent = "Please keep calories at 1200 or more — eating too little isn't safe 💛");
+        if (k === "protein" && v > 300) return (err.textContent = "That's a lot of protein — please check the number.");
+        if (Math.abs(v - rec[k]) > 0.01) own[k] = v;
+      }
+      if (Object.keys(own).length) a.customTargets = own; else delete a.customTargets;
+      return advance();
+    }
     if (q.type === "height" && a.units === "imperial") {
       const cm = Math.round(((+$("#qFt").value || 0) * 12 + (+$("#qInch").value || 0)) * 2.54);
       if (cm < 90 || cm > 250) return (err.textContent = "Hmm, that height looks off.");
@@ -338,6 +370,29 @@ function renderQuestion() {
     } else if (a[q.id] == null && !q.optional) return (err.textContent = "Pick one to continue 💛");
     advance();
   };
+}
+
+// "Your daily numbers": the recommended amount for each thing they keep an eye on, which they can change
+const TARGET_INFO = {
+  protein: ["at least", "Helps you feel full and build muscle"], fiber: ["at least", "Good for your tummy"],
+  sugar: ["at most", ""], kcal: ["about", ""], carbs: ["at most", ""], sodium: ["at most", ""], satFat: ["at most", ""],
+  fat: ["at most", ""], caffeine: ["at most", ""], alcohol: ["at most", ""], treats: ["at most", "treats a day"],
+};
+function targetKeys(a) {
+  const gentle = a.edHistory === "yes";
+  return [...new Set([...defaultTracked(a), "protein", "fiber"])].filter((k) => !(gentle && k === "kcal"));
+}
+function targetsStep(a) {
+  const rec = recommendedTargets(a), own = a.customTargets || {};
+  return `<div class="list">${targetKeys(a).map((k) => {
+    const [word, note] = TARGET_INFO[k] || ["", ""], unit = k === "treats" ? "a day" : k === "kcal" ? "kcal" : unitOf(k);
+    return `<div class="item" style="align-items:center"><div class="em">${NUTRIENTS[k].emoji}</div>
+      <div class="body"><b>${NUTRIENTS[k].label}</b><small>${word ? `${word} · ` : ""}recommended ${fmt(rec[k])} ${unit}${note && k !== "treats" ? ` · ${note}` : ""}</small></div>
+      <input class="input" type="number" inputmode="decimal" min="0" step="any" data-tgt="${k}" data-rec="${rec[k]}" value="${own[k] ?? rec[k]}" style="width:86px;text-align:center;padding:8px">
+      <small class="muted" style="width:34px">${k === "treats" ? "/day" : unit}</small>
+      ${own[k] != null ? `<button type="button" class="btn plain small" data-tgt-reset="${k}" title="Use recommended">↺</button>` : ""}</div>`;
+  }).join("")}</div>
+  <p class="muted" style="font-size:.8rem;margin-top:10px">Recommended amounts follow general health guidelines for your age. If a doctor gave you numbers, use theirs. You can change these anytime in <b>Me</b>.</p>`;
 }
 
 function advance() {
@@ -1289,8 +1344,14 @@ function renderMe() {
     D.tracked = D.tracked.includes(k) ? D.tracked.filter((x) => x !== k) : [...D.tracked, k];
     save(); renderMe();
   }));
-  $$("[data-target]").forEach((i) => (i.onchange = () => { D.targets[i.dataset.target] = Math.max(0, +i.value || 0); save(); toast("Updated"); }));
-  $("#resetTargets").onclick = () => { D.targets = computeTargets(p); save(); renderMe(); toast("Back to recommended"); };
+  $$("[data-target]").forEach((i) => (i.onchange = () => {
+    const k = i.dataset.target, v = Math.max(0, +i.value || 0);
+    if (k === "kcal" && v < 1200) { i.value = D.targets.kcal; return toast("Please keep calories at 1200 or more 💛", 3500); }
+    D.targets[k] = v;
+    { p.customTargets = { ...(p.customTargets || {}), [k]: v }; if (Math.abs(v - recommendedTargets(p)[k]) < 0.01) delete p.customTargets[k]; }
+    save(); toast("Updated");
+  }));
+  $("#resetTargets").onclick = () => { delete p.customTargets; D.targets = computeTargets(p); save(); renderMe(); toast("Back to recommended"); };
   $("#gentle").onchange = (e) => { s.gentle = e.target.checked; save(); };
   $("#exportBtn").onclick = async () => {
     const blob = new Blob([await store.exportBackup()], { type: "application/json" });
@@ -1450,6 +1511,7 @@ function fmtAnswer(q, v) {
   if (q.type === "weight") return showWeight(v);
   if (q.type === "scale") return `${v} / 5`;
   if (q.type === "number") return `${v} ${q.unit || ""}`;
+  if (q.type === "targets") return Object.entries(v).map(([k, n]) => `${NUTRIENTS[k]?.label || k} ${fmt(n)}${k === "kcal" || k === "treats" ? "" : ` ${unitOf(k)}`}`).join(", ") || null;
   return String(v);
 }
 
