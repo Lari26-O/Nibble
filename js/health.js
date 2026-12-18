@@ -1,6 +1,6 @@
 // Targets, food scoring, personal verdicts, schedule & plan generation.
 import { WORKOUTS } from "./data/workouts.js";
-import { optLabel } from "./quiz.js";
+import { optLabel, hasGoal } from "./quiz.js";
 
 export const NUTRIENTS = {
   kcal: { label: "Calories", short: "Cal", unit: "kcal", emoji: "🔥", color: "var(--c-peach)", limit: true },
@@ -29,15 +29,15 @@ export function computeTargets(p) {
   let tdee = bmr * (af + (p.occupation === "active" ? 0.05 : 0));
   const careful = a < 18 || p.edHistory === "yes" || p.pregnant === "pregnant" || p.pregnant === "breastfeeding";
   let delta = 0;
-  if (p.goal === "lose" && !careful) delta = { gentle: -250, steady: -400, fast: -550 }[p.pace] || -350;
-  if (p.goal === "gain") delta = { gentle: 250, steady: 350, fast: 450 }[p.pace] || 300;
+  if (hasGoal(p, "lose") && !careful) delta = { gentle: -250, steady: -400, fast: -550 }[p.pace] || -350;
+  if (hasGoal(p, "gain")) delta = { gentle: 250, steady: 350, fast: 450 }[p.pace] || 300;
   if (p.pregnant === "pregnant") delta += 300;
   if (p.pregnant === "breastfeeding") delta += 400;
   const floor = p.sex === "male" ? 1500 : 1300;
   const kcal = Math.round(Math.max(floor, tdee + delta) / 10) * 10;
 
   let sugar = 50;
-  if (p.goal === "lose") sugar = 40;
+  if (hasGoal(p, "lose") || hasGoal(p, "lessSugar")) sugar = 40;
   if (diabetic(p)) sugar = 30;
   if (a < 12) sugar = 35;
 
@@ -56,13 +56,13 @@ export function computeTargets(p) {
   let caffeine = 400;
   if (a < 12) caffeine = 45; else if (a < 18) caffeine = 100;
   if (p.pregnant === "pregnant" || p.pregnant === "breastfeeding") caffeine = 200;
-  if (["anxiety", "gerd", "heart"].some((c) => has(p, "conditions", c))) caffeine = Math.min(caffeine, 200);
+  if (["anxiety", "gerd", "heart", "migraine"].some((c) => has(p, "conditions", c))) caffeine = Math.min(caffeine, 200);
 
   let alcohol = p.sex === "male" ? 28 : 14;
   if (a < 18 || p.pregnant === "pregnant" || p.pregnant === "breastfeeding" || has(p, "conditions", "fattyliver")) alcohol = 0;
 
   const treats = p.sweets === "multi" ? 2 : 1;
-  const protein = Math.round(w * (p.goal === "gain" ? 1.6 : has(p, "exerciseLikes", "strength") ? 1.3 : 1.0));
+  const protein = Math.round(w * (hasGoal(p, "gain") || hasGoal(p, "muscle") ? 1.6 : hasGoal(p, "sport") || has(p, "exerciseLikes", "strength") ? 1.3 : 1.0));
   const fiber = Math.round((kcal / 1000) * 14);
   const water = { sedentary: 8, light: 8, moderate: 9, active: 10, athlete: 12 }[p.activity] || 8;
 
@@ -105,7 +105,9 @@ export function healthScore(food) {
   return { score: s, grade };
 }
 
-const ALLERGEN_NAMES = { dairy: "dairy", gluten: "gluten", egg: "egg", peanut: "peanuts", nuts: "tree nuts", soy: "soy", fish: "fish", shellfish: "shellfish", sesame: "sesame" };
+// Allergy answers -> the food tag they avoid (lactose intolerance avoids dairy, celiac avoids gluten)
+export const allergyTag = (al) => ({ lactose: "dairy", celiac: "gluten" })[al] || al;
+const ALLERGEN_NAMES = { dairy: "dairy", lactose: "lactose (dairy)", celiac: "gluten", gluten: "gluten", egg: "egg", peanut: "peanuts", nuts: "tree nuts", soy: "soy", fish: "fish", shellfish: "shellfish", sesame: "sesame" };
 
 export function verdict(food, qty, p, targets, tracked, totals) {
   const n = scaled(food.n, qty), t = food.tags || [];
@@ -114,7 +116,7 @@ export function verdict(food, qty, p, targets, tracked, totals) {
   const bump = (l, text, icon = "•") => { level = Math.max(level, l); reasons.push({ l, text, icon }); };
 
   for (const al of p.allergies || []) {
-    if (al !== "none" && t.includes("a:" + al)) bump(3, `Contains ${ALLERGEN_NAMES[al]} — you listed this as an allergy/intolerance.`, "⛔");
+    if (al !== "none" && t.includes("a:" + allergyTag(al))) bump(3, `Contains ${ALLERGEN_NAMES[al]} — you listed this as an allergy/intolerance.`, "⛔");
   }
   const meat = t.includes("meat"), fish = t.includes("fish"), animal = t.includes("animal") || meat || fish;
   if (p.dietStyle === "vegetarian" && (meat || fish)) bump(3, "Not vegetarian.", "🌱");
@@ -231,7 +233,7 @@ export function profileSummary(d) {
   const list = (k) => (p[k] || []).filter((x) => x !== "none").map((v) => String(optLabel(k, v)).replace(/^[^\p{L}\p{N}]+/u, "")).join(", ") || "none";
   return [
     `Name: ${p.nickname || d.name}. Age ${p.age}, sex ${p.sex}, height ${p.height} cm, weight ${p.weight} kg${p.goalWeight ? `, goal weight ${p.goalWeight} kg` : ""}.`,
-    `Main goal: ${optLabel("goal", p.goal)}. Why: ${p.why || "n/a"}.`,
+    `Goals: ${optLabel("goal", p.goal)}. Why: ${p.why || "n/a"}.`,
     `Tracking/limiting: ${d.tracked.map((k) => NUTRIENTS[k]?.label).join(", ")}.`,
     `Daily targets: ${d.settings.gentle ? "" : `${t.kcal} kcal, `}sugar ≤${t.sugar} g, carbs ≤${t.carbs} g, sodium ≤${t.sodium} mg, sat fat ≤${t.satFat} g, caffeine ≤${t.caffeine} mg, alcohol ≤${t.alcohol} g, protein ≥${t.protein} g, fiber ≥${t.fiber} g, water ${t.waterMl || t.water * 250} ml.`,
     `Health conditions: ${list("conditions")}. Allergies: ${list("allergies")}. Medication: ${p.meds || "n/a"}.`,

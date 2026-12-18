@@ -19,13 +19,17 @@ export const QUIZ = [
   { id: "control", section: "Your goals", q: "What do you want to keep an eye on?", hint: "Pick as many as you like — you can change this anytime.", type: "multi",
     options: [["sugar", "🍬 Sugar"], ["kcal", "🔥 Calories"], ["carbs", "🍞 Carbs"], ["sodium", "🧂 Salt / sodium"], ["satFat", "🧈 Saturated fat"],
       ["fat", "🥓 Total fat"], ["caffeine", "☕ Caffeine"], ["alcohol", "🍷 Alcohol"], ["treats", "🍩 Junk food / treats"]] },
-  { id: "goal", section: "Your goals", q: "What's your main goal?", type: "single",
-    options: [["lose", "Lose some weight"], ["maintain", "Stay where I am, just healthier"], ["gain", "Gain weight / muscle"],
-      ["energy", "Have more energy"], ["condition", "Manage a health condition"], ["habits", "Build better habits"]] },
+  { id: "goal", section: "Your goals", q: "What are your goals?", hint: "Pick as many as you like! (For your weight, pick just one: lose, stay or gain.)", type: "multi",
+    exclusive: [["lose", "maintain", "gain"]],
+    options: [["lose", "⚖️ Lose some weight"], ["maintain", "🙂 Stay where I am, just healthier"], ["gain", "📈 Gain weight"],
+      ["muscle", "💪 Build muscle"], ["energy", "⚡ Have more energy"], ["lessSugar", "🍬 Eat less sugar"], ["lessJunk", "🍟 Eat less junk food"],
+      ["veggies", "🥦 Eat more fruit & veggies"], ["water", "💧 Drink more water"], ["cook", "🍳 Cook more at home"], ["sleep", "😴 Sleep better"],
+      ["mood", "😊 Feel happier & less stressed"], ["sport", "🏅 Do better at sports"], ["skin", "✨ Clearer skin"], ["gut", "🫶 Better digestion"],
+      ["condition", "🩺 Manage a health condition"], ["habits", "🌱 Build better habits"]] },
   { id: "pace", section: "Your goals", q: "How fast do you want to change?", type: "single",
-    options: [["gentle", "🐢 Slow & gentle"], ["steady", "🚶 Steady"], ["fast", "🏃 A bit faster"]], when: (p) => p.goal === "lose" || p.goal === "gain" },
+    options: [["gentle", "🐢 Slow & gentle"], ["steady", "🚶 Steady"], ["fast", "🏃 A bit faster"]], when: (p) => hasGoal(p, "lose") || hasGoal(p, "gain") },
   { id: "goalWeight", section: "Your goals", q: "Do you have a goal weight?", hint: "Optional — leave blank if not.", type: "weight", optional: true,
-    when: (p) => p.goal === "lose" || p.goal === "gain" },
+    when: (p) => hasGoal(p, "lose") || hasGoal(p, "gain") },
   { id: "why", section: "Your goals", q: "Why does this matter to you?", hint: "We'll remind you of this on tough days 💛", type: "textarea", optional: true,
     placeholder: "e.g. I want more energy to play with my kids" },
 
@@ -33,14 +37,15 @@ export const QUIZ = [
   { id: "conditions", section: "Your health", q: "Do you have any of these?", type: "multi", none: "none",
     options: [["none", "None of these"], ["t1d", "Type 1 diabetes"], ["t2d", "Type 2 diabetes"], ["prediabetes", "Prediabetes"],
       ["hypertension", "High blood pressure"], ["cholesterol", "High cholesterol"], ["heart", "Heart disease"], ["kidney", "Kidney disease"],
-      ["pcos", "PCOS"], ["thyroid", "Thyroid condition"], ["ibs", "IBS / sensitive gut"], ["gerd", "Acid reflux / GERD"], ["anemia", "Anemia"],
-      ["gout", "Gout"], ["fattyliver", "Fatty liver"], ["adhd", "ADHD"], ["anxiety", "Anxiety / depression"]] },
+      ["pcos", "PCOS"], ["thyroid", "Thyroid condition"], ["ibs", "IBS (irritable bowel)"], ["gerd", "Acid reflux"], ["anemia", "Anemia"],
+      ["gout", "Gout"], ["fattyliver", "Fatty liver"], ["migraine", "Migraines"], ["adhd", "ADHD"], ["anxiety", "Anxiety"], ["depression", "Depression"]] },
   { id: "diabetesMeds", section: "Your health", q: "Do you take insulin or diabetes medicine?", type: "single", options: yesNo,
     when: (p) => (p.conditions || []).some((c) => ["t1d", "t2d", "prediabetes"].includes(c)) },
   { id: "carbLimit", section: "Your health", q: "Did your doctor give you a daily carb target?", hint: "Leave blank if not — we'll use a sensible default.", type: "number", unit: "g carbs / day", optional: true,
     when: (p) => (p.conditions || []).some((c) => ["t1d", "t2d", "prediabetes"].includes(c)) },
   { id: "allergies", section: "Your health", q: "Any food allergies or intolerances?", type: "multi", none: "none",
-    options: [["none", "None"], ["dairy", "🥛 Dairy / lactose"], ["gluten", "🌾 Gluten / celiac"], ["egg", "🥚 Eggs"], ["peanut", "🥜 Peanuts"],
+    options: [["none", "None"], ["dairy", "🥛 Milk allergy"], ["lactose", "🥛 Lactose intolerance"], ["celiac", "🌾 Celiac disease"], ["gluten", "🌾 Gluten intolerance"],
+      ["egg", "🥚 Eggs"], ["peanut", "🥜 Peanuts"],
       ["nuts", "🌰 Tree nuts"], ["soy", "🫘 Soy"], ["fish", "🐟 Fish"], ["shellfish", "🦐 Shellfish"], ["sesame", "⚪ Sesame"]] },
   { id: "meds", section: "Your health", q: "Do you take any regular medication?", hint: "Optional. Some medicines interact with caffeine, alcohol or grapefruit.", type: "text", optional: true, placeholder: "e.g. none, or the name" },
   { id: "edHistory", section: "Your health", q: "Have you ever struggled with an eating disorder or a hard relationship with food?",
@@ -137,4 +142,7 @@ export function visibleQuestions(p) {
 }
 
 export const LABELS = Object.fromEntries(QUIZ.map((q) => [q.id, q]));
-export const optLabel = (id, val) => (LABELS[id]?.options || []).find((o) => o[0] === val)?.[1] ?? val;
+export const optLabel = (id, val) => Array.isArray(val) ? val.map((v) => optLabel(id, v)).join(", ") : (LABELS[id]?.options || []).find((o) => o[0] === val)?.[1] ?? val;
+// Goals used to be a single choice; now a list (old answers are a word)
+export const goalsOf = (p) => (Array.isArray(p.goal) ? p.goal : p.goal ? [p.goal] : []);
+export const hasGoal = (p, g) => goalsOf(p).includes(g);

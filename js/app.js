@@ -1,5 +1,5 @@
 import * as store from "./store.js";
-import { QUIZ, visibleQuestions, optLabel } from "./quiz.js";
+import { QUIZ, visibleQuestions, optLabel, goalsOf } from "./quiz.js";
 import { FOODS } from "./data/foods.js";
 import { RECIPES } from "./data/recipes.js";
 import { RECIPE_PHOTOS } from "./data/recipe-photos.js";
@@ -8,7 +8,7 @@ RECIPES.find((r) => r.id === "r2").photoSearch = "Frittata";
 import { WORKOUTS, EXERCISE_TYPES } from "./data/workouts.js";
 import {
   NUTRIENTS, DAYS, DAY_NAMES, computeTargets, defaultTracked, verdict, healthScore, dayTotals, scaled, isTreat, fmt,
-  generateSchedule, weeklyPlan, kcalBurned, profileSummary, uid, recommendedTargets,
+  generateSchedule, weeklyPlan, kcalBurned, profileSummary, uid, recommendedTargets, allergyTag,
 } from "./health.js";
 import * as ai from "./ai.js";
 import { searchOFF, barcodeOFF } from "./off.js";
@@ -144,6 +144,7 @@ async function boot() {
 }
 
 function afterLogin() {
+  if (D.profile && typeof D.profile.goal === "string") D.profile.goal = goalsOf(D.profile);
   if (D.settings.bg !== undefined) localStorage.setItem("nibble.bg", JSON.stringify(D.settings.bg));
   applyTheme(D.settings.theme);
   if (!D.onboarded) return renderQuizIntro();
@@ -285,7 +286,7 @@ function renderQuestion() {
     body = `<div class="row"><input class="input" id="qIn" type="number" inputmode="decimal" value="${shown}" placeholder="${a.units === "imperial" ? "150" : "65"}" style="max-width:160px"><span class="muted">${a.units === "imperial" ? "lb" : "kg"}</span></div>`;
   }
   if (q.type === "single") body = `<div class="opts">${q.options.map(([val, lbl]) => `<button class="opt ${v === val ? "on" : ""}" data-val="${esc(val)}">${esc(lbl)}<span class="tick">✓</span></button>`).join("")}</div>`;
-  if (q.type === "multi") body = `<div class="chips">${q.options.map(([val, lbl]) => `<button class="chip ${(v || []).includes(val) ? "on" : ""}" data-val="${esc(val)}">${esc(lbl)}</button>`).join("")}</div>`;
+  if (q.type === "multi") body = `<div class="chips">${q.options.map(([val, lbl]) => `<button class="chip ${[].concat(v || []).includes(val) ? "on" : ""}" data-val="${esc(val)}">${esc(lbl)}</button>`).join("")}</div>`;
   if (q.type === "targets") body = targetsStep(a);
   if (q.type === "scale") body = `<div class="scale">${[1, 2, 3, 4, 5].map((n) => `<button class="${v == n ? "on" : ""}" data-val="${n}">${n}</button>`).join("")}</div><div class="row" style="justify-content:space-between;margin-top:6px"><small>${q.labels[0]}</small><small>${q.labels[1]}</small></div>`;
 
@@ -315,13 +316,14 @@ function renderQuestion() {
     setTimeout(advance, 180);
   }));
   $$(".chip").forEach((b) => (b.onclick = () => {
-    let cur = new Set(a[q.id] || []);
+    let cur = new Set([].concat(a[q.id] || []));
     const val = b.dataset.val;
     if (cur.has(val)) cur.delete(val); else {
       if (q.none && val === q.none) cur = new Set();
       if (q.none && val !== q.none) cur.delete(q.none);
       if (val === "none" && q.id !== "conditions" && q.id !== "allergies") cur = new Set();
       else if (val !== "none") cur.delete("none");
+      for (const group of q.exclusive || []) if (group.includes(val)) group.forEach((g) => cur.delete(g));
       cur.add(val);
     }
     a[q.id] = [...cur];
@@ -858,7 +860,7 @@ const normN = (n = {}) => Object.fromEntries(["kcal", "sugar", "carbs", "fat", "
 
 function recipeFits(r) {
   const p = P();
-  for (const a of p.allergies || []) if (r.tags.includes("a:" + a)) return false;
+  for (const a of p.allergies || []) if (r.tags.includes("a:" + allergyTag(a))) return false;
   if (p.dietStyle === "vegan" && !r.tags.includes("vegan")) return false;
   if (p.dietStyle === "vegetarian" && !r.tags.includes("vegetarian") && !r.tags.includes("vegan")) return false;
   if (p.dietStyle === "pescatarian" && !["vegan", "vegetarian", "pescatarian"].some((t) => r.tags.includes(t))) return false;
@@ -1506,7 +1508,7 @@ const SCHEDULE_IDS = ["wake", "bed", "busyStart", "busyEnd", "busyDays", "occupa
 function fmtAnswer(q, v) {
   if (v == null || v === "" || (Array.isArray(v) && !v.length)) return null;
   if (q.type === "single") return optLabel(q.id, v);
-  if (q.type === "multi") return v.map((x) => optLabel(q.id, x)).join(", ");
+  if (q.type === "multi") return [].concat(v).map((x) => optLabel(q.id, x)).join(", ");
   if (q.type === "height") return imperial() ? `${Math.floor(v / 2.54 / 12)} ft ${Math.round((v / 2.54) % 12)} in` : `${v} cm`;
   if (q.type === "weight") return showWeight(v);
   if (q.type === "scale") return `${v} / 5`;
