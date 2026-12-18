@@ -79,7 +79,8 @@ export const QUIZ = [
     options: [["sweet", "🍫 Sweet"], ["salty", "🥨 Salty"], ["fried", "🍟 Fried"], ["carbs", "🍝 Bread & pasta"], ["soda", "🥤 Fizzy drinks"], ["cheese", "🧀 Cheesy"], ["none", "Not much"]] },
 
   // ---- Food likes
-  { id: "dietStyle", section: "Food you love", q: "Do you follow a diet style?", type: "single",
+  { id: "dietStyle", section: "Food you love", q: "Do you follow a diet style?", hint: "Pick all that apply.", type: "multi", none: "none",
+    exclusive: [["vegetarian", "vegan", "pescatarian"]],
     options: [["none", "No, I eat everything"], ["vegetarian", "Vegetarian"], ["vegan", "Vegan"], ["pescatarian", "Pescatarian"],
       ["halal", "Halal"], ["kosher", "Kosher"], ["keto", "Low-carb / keto"], ["mediterranean", "Mediterranean"]] },
   { id: "cuisines", section: "Food you love", q: "Which cuisines do you love?", type: "multi",
@@ -101,15 +102,15 @@ export const QUIZ = [
   { id: "cookTime", section: "Cooking & life", q: "How much time can you spend cooking a meal?", type: "single",
     options: [["10", "Under 10 min"], ["20", "About 20 min"], ["40", "30–45 min"], ["60", "An hour+ is fine"]] },
   { id: "budget", section: "Cooking & life", q: "What's your food budget like?", type: "single", options: [["tight", "Tight"], ["moderate", "Moderate"], ["flexible", "Flexible"]] },
-  { id: "whoCooks", section: "Cooking & life", q: "Who usually makes your food?", type: "single",
+  { id: "whoCooks", section: "Cooking & life", q: "Who usually makes your food?", hint: "Pick all that apply.", type: "multi",
     options: [["me", "Me"], ["family", "Family / partner"], ["school", "School / work cafeteria"], ["takeout", "Mostly takeout"]] },
-  { id: "occupation", section: "Cooking & life", q: "What does a normal day look like?", type: "single",
+  { id: "occupation", section: "Cooking & life", q: "What does a normal day look like?", hint: "Pick all that apply.", type: "multi",
     options: [["student", "📚 Student"], ["desk", "💻 Desk job"], ["active", "🧱 On my feet at work"], ["home", "🏠 At home / caregiving"], ["mixed", "🔀 It varies"]] },
   { id: "wake", section: "Cooking & life", q: "What time do you usually wake up?", type: "time", def: "07:00" },
   { id: "bed", section: "Cooking & life", q: "What time do you usually go to bed?", type: "time", def: "23:00" },
-  { id: "busyStart", section: "Cooking & life", q: "When does school/work usually start?", type: "time", def: "08:30", optional: true, when: (p) => p.occupation !== "home" },
-  { id: "busyEnd", section: "Cooking & life", q: "And when does it end?", type: "time", def: "16:30", optional: true, when: (p) => p.occupation !== "home" },
-  { id: "busyDays", section: "Cooking & life", q: "Which days are school/work days?", type: "multi", when: (p) => p.occupation !== "home",
+  { id: "busyStart", section: "Cooking & life", q: "When does school/work usually start?", type: "time", def: "08:30", optional: true, when: (p) => !homeOnly(p) },
+  { id: "busyEnd", section: "Cooking & life", q: "And when does it end?", type: "time", def: "16:30", optional: true, when: (p) => !homeOnly(p) },
+  { id: "busyDays", section: "Cooking & life", q: "Which days are school/work days?", type: "multi", when: (p) => !homeOnly(p),
     options: [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]] },
 
   // ---- Movement
@@ -123,14 +124,14 @@ export const QUIZ = [
       ["cycling", "🚲 Cycling"], ["swimming", "🏊 Swimming"], ["hiit", "🔥 HIIT"], ["sports", "⚽ Sports"]] },
   { id: "exerciseDays", section: "Movement", q: "How many days a week do you want to move?", type: "single",
     options: [["2", "2 days"], ["3", "3 days"], ["4", "4 days"], ["5", "5 days"], ["6", "6+ days"]] },
-  { id: "exerciseTime", section: "Movement", q: "When do you prefer to work out?", type: "single",
+  { id: "exerciseTime", section: "Movement", q: "When do you prefer to work out?", hint: "Pick all that apply.", type: "multi", none: "any",
     options: [["morning", "🌅 Morning"], ["afternoon", "☀️ Afternoon"], ["evening", "🌙 Evening"], ["any", "Whenever"]] },
   { id: "equipment", section: "Movement", q: "What can you use?", type: "multi",
     options: [["none", "Nothing — just me"], ["dumbbells", "Dumbbells"], ["gym", "A gym"], ["bike", "A bike"], ["pool", "A pool"], ["outdoors", "Safe outdoor space"]] },
   { id: "injuries", section: "Movement", q: "Any injuries or pain we should work around?", type: "text", optional: true, placeholder: "e.g. bad knee, lower back" },
 
   // ---- Coaching style
-  { id: "tone", section: "Your coach", q: "How should Nibble talk to you?", type: "single",
+  { id: "tone", section: "Your coach", q: "How should Nibble talk to you?", hint: "Pick all that apply — like gentle AND funny.", type: "multi",
     options: [["gentle", "💗 Gentle & encouraging"], ["cheer", "📣 Hype me up!"], ["direct", "🎯 Straight to the point"], ["funny", "😄 Make me laugh"]] },
   { id: "customTargets", section: "Your daily numbers", q: "Your daily numbers", hint: "We worked these out from your age, size, activity and goal. Keep them, or type your own — like how much protein you want, or the most carbs or sugar you want to eat.", type: "targets", optional: true },
   { id: "reminders", section: "Your coach", q: "Which reminders would help?", type: "multi",
@@ -146,3 +147,8 @@ export const optLabel = (id, val) => Array.isArray(val) ? val.map((v) => optLabe
 // Goals used to be a single choice; now a list (old answers are a word)
 export const goalsOf = (p) => (Array.isArray(p.goal) ? p.goal : p.goal ? [p.goal] : []);
 export const hasGoal = (p, g) => goalsOf(p).includes(g);
+// Answers that used to be one choice and are now a list
+export const MADE_MULTI = ["goal", "dietStyle", "whoCooks", "occupation", "exerciseTime", "tone"];
+export const ansList = (p, id) => [].concat(p[id] ?? []);
+export const hasAns = (p, id, v) => ansList(p, id).includes(v);
+export const homeOnly = (p) => { const o = ansList(p, "occupation"); return o.length > 0 && o.every((x) => x === "home"); };

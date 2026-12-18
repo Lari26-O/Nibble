@@ -1,6 +1,6 @@
 // Targets, food scoring, personal verdicts, schedule & plan generation.
 import { WORKOUTS } from "./data/workouts.js";
-import { optLabel, hasGoal } from "./quiz.js";
+import { optLabel, hasGoal, hasAns, ansList, homeOnly } from "./quiz.js";
 
 export const NUTRIENTS = {
   kcal: { label: "Calories", short: "Cal", unit: "kcal", emoji: "🔥", color: "var(--c-peach)", limit: true },
@@ -26,7 +26,7 @@ export function computeTargets(p) {
   const sexAdj = p.sex === "male" ? 5 : p.sex === "female" ? -161 : -78;
   const bmr = 10 * w + 6.25 * h - 5 * a + sexAdj;
   const af = { sedentary: 1.2, light: 1.375, moderate: 1.55, active: 1.725, athlete: 1.9 }[p.activity] || 1.4;
-  let tdee = bmr * (af + (p.occupation === "active" ? 0.05 : 0));
+  let tdee = bmr * (af + (hasAns(p, "occupation", "active") ? 0.05 : 0));
   const careful = a < 18 || p.edHistory === "yes" || p.pregnant === "pregnant" || p.pregnant === "breastfeeding";
   let delta = 0;
   if (hasGoal(p, "lose") && !careful) delta = { gentle: -250, steady: -400, fast: -550 }[p.pace] || -350;
@@ -43,7 +43,7 @@ export function computeTargets(p) {
 
   let carbs = Math.round((kcal * 0.5) / 4);
   if (diabetic(p)) carbs = +p.carbLimit || Math.round((kcal * 0.4) / 4);
-  if (p.dietStyle === "keto") carbs = 50;
+  if (hasAns(p, "dietStyle", "keto")) carbs = 50;
 
   const fat = Math.round((kcal * 0.32) / 9);
   const heart = has(p, "conditions", "cholesterol") || has(p, "conditions", "heart");
@@ -119,10 +119,10 @@ export function verdict(food, qty, p, targets, tracked, totals) {
     if (al !== "none" && t.includes("a:" + allergyTag(al))) bump(3, `Contains ${ALLERGEN_NAMES[al]} — you listed this as an allergy/intolerance.`, "⛔");
   }
   const meat = t.includes("meat"), fish = t.includes("fish"), animal = t.includes("animal") || meat || fish;
-  if (p.dietStyle === "vegetarian" && (meat || fish)) bump(3, "Not vegetarian.", "🌱");
-  if (p.dietStyle === "vegan" && animal) bump(3, "Not vegan — contains animal products.", "🌱");
-  if (p.dietStyle === "pescatarian" && meat) bump(3, "Contains meat (you're pescatarian).", "🐟");
-  if (p.dietStyle === "keto" && n.carbs > 20) bump(1, `${Math.round(n.carbs)} g carbs — a lot for low-carb.`, "🍞");
+  if (hasAns(p, "dietStyle", "vegetarian") && (meat || fish)) bump(3, "Not vegetarian.", "🌱");
+  if (hasAns(p, "dietStyle", "vegan") && animal) bump(3, "Not vegan — contains animal products.", "🌱");
+  if (hasAns(p, "dietStyle", "pescatarian") && meat) bump(3, "Contains meat (you're pescatarian).", "🐟");
+  if (hasAns(p, "dietStyle", "keto") && n.carbs > 20) bump(1, `${Math.round(n.carbs)} g carbs — a lot for low-carb.`, "🍞");
 
   if (diabetic(p) && n.sugar >= 15) bump(1, `${Math.round(n.sugar)} g sugar can spike blood sugar — pair it with protein/fiber or have a smaller portion.`, "🩸");
   if (diabetic(p) && n.carbs >= 60) bump(1, `${Math.round(n.carbs)} g carbs in one go — consider half a portion.`, "🩸");
@@ -179,10 +179,11 @@ export const uid = () => Math.random().toString(36).slice(2, 10);
 
 export function generateSchedule(p) {
   const wake = toMin(p.wake || "07:00"), bed = toMin(p.bed || "23:00");
-  const busyDays = p.occupation === "home" ? [] : p.busyDays || ["mon", "tue", "wed", "thu", "fri"];
+  const busyDays = homeOnly(p) ? [] : p.busyDays || ["mon", "tue", "wed", "thu", "fri"];
   const nWork = +p.exerciseDays || 3;
   const workoutDays = pickDays(nWork);
-  const pref = p.exerciseTime || "any";
+  const times = ansList(p, "exerciseTime").filter((x) => x !== "any");
+  const pref = times[0] || "any"; // their first choice
   const sched = {};
   for (const d of DAYS) {
     const items = [];
@@ -190,9 +191,11 @@ export function generateSchedule(p) {
     const busy = busyDays.includes(d);
     add(wake, "Wake up + glass of water", "🌅", "wake");
     if (p.breakfast !== "no") add(wake + 30, "Breakfast", "🥣", "meal");
-    if (busy && p.busyStart) add(toMin(p.busyStart), p.occupation === "student" ? "School" : "Work", p.occupation === "student" ? "📚" : "💼", "busy");
+    const occ = ansList(p, "occupation"), school = occ.includes("student"), job = occ.includes("desk") || occ.includes("active");
+    const busyName = school && job ? "School / work" : school ? "School" : "Work";
+    if (busy && p.busyStart) add(toMin(p.busyStart), busyName, school ? "📚" : "💼", "busy");
     add(toMin("12:30"), "Lunch", "🥗", "meal");
-    if (busy && p.busyEnd) add(toMin(p.busyEnd), p.occupation === "student" ? "School's out" : "Done with work", "🎉", "busy");
+    if (busy && p.busyEnd) add(toMin(p.busyEnd), school && !job ? "School's out" : busyName === "Work" ? "Done with work" : "Done for the day", "🎉", "busy");
     if (p.snacks !== "0") add(toMin("16:00"), "Healthy snack", "🍎", "meal");
     if (workoutDays.includes(d)) {
       let t = pref === "morning" ? wake + 60 : pref === "afternoon" ? toMin("15:00") : toMin("18:00");
@@ -238,6 +241,7 @@ export function profileSummary(d) {
     `Daily targets: ${d.settings.gentle ? "" : `${t.kcal} kcal, `}sugar ≤${t.sugar} g, carbs ≤${t.carbs} g, sodium ≤${t.sodium} mg, sat fat ≤${t.satFat} g, caffeine ≤${t.caffeine} mg, alcohol ≤${t.alcohol} g, protein ≥${t.protein} g, fiber ≥${t.fiber} g, water ${t.waterMl || t.water * 250} ml.`,
     `Health conditions: ${list("conditions")}. Allergies: ${list("allergies")}. Medication: ${p.meds || "n/a"}.`,
     `Diet style: ${optLabel("dietStyle", p.dietStyle)}. Loves cuisines: ${list("cuisines")}. Favourite foods: ${p.favFoods || "n/a"}. Dislikes: ${p.dislikes || "n/a"}. Proteins enjoyed: ${list("proteins")}.`,
+    `Who makes their food: ${optLabel("whoCooks", p.whoCooks) || "n/a"}. Coach tone they want: ${optLabel("tone", p.tone) || "friendly"}.`,
     `Cooking skill: ${optLabel("cookSkill", p.cookSkill)}, time per meal ~${p.cookTime} min, budget ${p.budget}.`,
     `Habits: ${p.meals} meals + ${p.snacks} snacks/day, sugary drinks/day ${p.sodas}, sweets ${p.sweets}, fast food ${p.fastFood}, emotional eating ${p.emotional}, cravings: ${list("cravings")}.`,
     `Activity: ${optLabel("activity", p.activity)}, fitness ${p.fitness}, enjoys ${list("exerciseLikes")}, wants to move ${p.exerciseDays} days/week, equipment: ${list("equipment")}, injuries: ${p.injuries || "none"}.`,

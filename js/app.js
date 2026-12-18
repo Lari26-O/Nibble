@@ -1,5 +1,5 @@
 import * as store from "./store.js";
-import { QUIZ, visibleQuestions, optLabel, goalsOf } from "./quiz.js";
+import { QUIZ, visibleQuestions, optLabel, MADE_MULTI, hasAns } from "./quiz.js";
 import { FOODS } from "./data/foods.js";
 import { RECIPES } from "./data/recipes.js";
 import { RECIPE_PHOTOS } from "./data/recipe-photos.js";
@@ -144,7 +144,7 @@ async function boot() {
 }
 
 function afterLogin() {
-  if (D.profile && typeof D.profile.goal === "string") D.profile.goal = goalsOf(D.profile);
+  for (const id of MADE_MULTI) if (D.profile && typeof D.profile[id] === "string") D.profile[id] = [D.profile[id]]; // old one-choice answers
   if (D.settings.bg !== undefined) localStorage.setItem("nibble.bg", JSON.stringify(D.settings.bg));
   applyTheme(D.settings.theme);
   if (!D.onboarded) return renderQuizIntro();
@@ -861,9 +861,9 @@ const normN = (n = {}) => Object.fromEntries(["kcal", "sugar", "carbs", "fat", "
 function recipeFits(r) {
   const p = P();
   for (const a of p.allergies || []) if (r.tags.includes("a:" + allergyTag(a))) return false;
-  if (p.dietStyle === "vegan" && !r.tags.includes("vegan")) return false;
-  if (p.dietStyle === "vegetarian" && !r.tags.includes("vegetarian") && !r.tags.includes("vegan")) return false;
-  if (p.dietStyle === "pescatarian" && !["vegan", "vegetarian", "pescatarian"].some((t) => r.tags.includes(t))) return false;
+  if (hasAns(p, "dietStyle", "vegan") && !r.tags.includes("vegan")) return false;
+  if (hasAns(p, "dietStyle", "vegetarian") && !r.tags.includes("vegetarian") && !r.tags.includes("vegan")) return false;
+  if (hasAns(p, "dietStyle", "pescatarian") && !["vegan", "vegetarian", "pescatarian"].some((t) => r.tags.includes(t))) return false;
   return true;
 }
 
